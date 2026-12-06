@@ -30,7 +30,7 @@ export const SCRIPT_DOC =
 
 // added to "Bildprompter": pictures from the document only where the user has marked that the sender owns them
 export const SHOTS_DOC =
-  "Filmen utgår från ett dokument. Scener som redan har en bild ur dokumentet har fältet \"source\" i art/shots.json: behåll de posterna som de är. Dokumentets bilder står i dokument/bilder.json, och dokument/rattigheter.json säger vilka avsändaren äger rätten till. Föreslå i din sammanfattning vilka scener som skulle passa med en sådan bild (bara markerade bilder), men lägg inte in dem själv: det gör användaren i steget Bilder. Diagram och siffror ritas om i avsändarens stil och ska aldrig hämtas som bild ur dokumentet.";
+  "Filmen utgår från ett dokument. Scener som redan har en bild ur dokumentet har fältet \"source\" i art/shots.json: behåll de posterna som de är. Dokumentets bilder står i dokument/bilder.json, och dokument/rattigheter.json säger vilka avsändaren äger rätten till. Föreslå i din sammanfattning vilka scener som skulle passa med en sådan bild (bara markerade bilder), men lägg inte in dem själv: det gör användaren i steget Bilder. Diagram och siffror ritas om i profilens stil och ska aldrig hämtas som bild ur dokumentet.";
 
 /** One file into the film's dokument/original/ (the original stays as it was). */
 export function uploadDocument(id, { name, data }) {
@@ -85,7 +85,7 @@ export function setRights(id, { file, owned }) {
   if (owned) cur[file] = true;
   else delete cur[file];
   writeFileSync(f, JSON.stringify(cur, null, 2) + "\n");
-  logLine(id, `bild ur dokumentet ${owned ? "markerad som avsändarens egen" : "inte längre markerad som avsändarens egen"} i appen: ${path.basename(file)}`);
+  logLine(id, `bild ur dokumentet ${owned ? "markerad som egen" : "inte längre markerad som egen"} i appen: ${path.basename(file)}`);
 }
 
 const usedPictures = (dir) => {
@@ -115,7 +115,7 @@ export function usePicture(id, { scene, file }) {
     return startJob(id, "Bilder: ta bort bild ur dokumentet", [build]);
   }
   const owned = readJson(path.join(dir, "dokument/rattigheter.json"), {});
-  if (!owned[file]) throw err("markera först att avsändaren äger rätten till bilden");
+  if (!owned[file]) throw err("markera först att ni äger rätten till bilden");
   const src = path.join(dir, file);
   if (!file.startsWith("dokument/bilder/") || file.includes("..") || !existsSync(src)) throw err("bilden finns inte", 404);
   mkdirSync(path.join(dir, "art/img"), { recursive: true });
@@ -130,7 +130,7 @@ export function usePicture(id, { scene, file }) {
         if (s) s.source = file;
         else shots.push({ id: sid, source: file, prompt: "" });
         writeFileSync(shotsF, JSON.stringify(shots, null, 2) + "\n");
-        logLine(id, `scen ${scene}: bild ur dokumentet i appen (${path.basename(file)}, avsändarens egen)`);
+        logLine(id, `scen ${scene}: bild ur dokumentet i appen (${path.basename(file)}, egen)`);
       },
     },
     { label: "Till videon", cmd: "python3", args: ["tools/sync_art.py"], cwd: dir },

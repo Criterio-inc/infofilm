@@ -55,7 +55,7 @@ export function runAction(id, action, args = {}) {
       // film's copy is a tool, not content: no approval depends on it)
       const rs = path.join(dir, "tools/render.sh");
       if (existsSync(rs) && !readFileSync(rs, "utf8").includes("--gl=")) copyFileSync(path.join(SKILL_DIR, "template/tools/render.sh"), rs);
-      return startJob(id, args.format ? `Rendera ${args.format}` : "Rendera alla format", [
+      return startJob(id, args.format ? `Färdig film ${args.format}` : "Färdiga filmer", [
         { label: "render.sh", cmd: "bash", args: ["tools/render.sh", ...fmts], cwd: dir, parse: (l) => (/Detected differing memory|Memory reported|docker run|lower amount/.test(l) ? null : l) },
       ], { onDone: (j) => j.status === "done" && logLine(id, `renderad i appen: ${fmts.join(", ") || (film.formats || ["16:9"]).join(", ")}`) });
     }
@@ -109,7 +109,7 @@ export function runAction(id, action, args = {}) {
         const pm = path.join(profileDir(film.profile), "music");
         const pcf = path.join(pm, "cuts.json");
         const pc = existsSync(pcf) ? JSON.parse(readFileSync(pcf, "utf8"))[key] : null;
-        if (!pc?.file || !existsSync(path.join(pm, path.basename(pc.file)))) throw Object.assign(new Error("den slingan finns inte hos avsändaren"), { status: 400 });
+        if (!pc?.file || !existsSync(path.join(pm, path.basename(pc.file)))) throw Object.assign(new Error("den slingan finns inte i profilen"), { status: 400 });
         mkdirSync(path.join(dir, "music/suno"), { recursive: true });
         copyFileSync(path.join(pm, path.basename(pc.file)), path.join(dir, "music/suno", path.basename(pc.file)));
         cuts[key] = { ...pc, file: `suno/${path.basename(pc.file)}` };
@@ -145,7 +145,7 @@ export function runAction(id, action, args = {}) {
       const a = [path.join(SKILL_DIR, "scripts/apply_profile.py"), pdir, dir, "--formats", (film.formats || ["16:9"]).join(","), "--keep-voice", "--music", bed || "none"];
       if (film.language) a.push("--lang", film.language);
       if (film.locale) a.push("--locale", film.locale);
-      logLine(id, `avsändarens profil (${film.profile}) uppdaterad i filmen i appen`);
+      logLine(id, `profilen (${film.profile}) uppdaterad i filmen i appen`);
       return startJob(id, "Uppdatera filmen med profilen", [{ label: "Profilen in i filmen", cmd: "python3", args: a, cwd: dir }, build(dir)]);
     }
 
@@ -153,8 +153,8 @@ export function runAction(id, action, args = {}) {
       // a quick look at the whole film: the main format at half size, no loudness pass (free, a minute or two)
       const out = path.join(dir, "out", "preview");
       const browser = process.env.BROWSER_EXECUTABLE || loadConfig().browserExecutable;
-      return startJob(id, "Snabbförhandsvisning", [build(dir), {
-        label: "Förhandsvisning",
+      return startJob(id, "Snabbversion", [build(dir), {
+        label: "Snabbversion",
         cmd: "npx",
         args: ["remotion", "render", "src/index.ts", "Film", path.join(out, "preview.mp4"), "--scale=0.5", "--crf=26", "--concurrency=4", "--gl=angle", "--log=error", ...(browser ? [`--browser-executable=${browser}`] : [])],
         cwd: path.join(dir, "video"),
@@ -239,7 +239,7 @@ export const PRESETS = {
   script: {
     label: "Research och manus",
     prompt:
-      "Läs brand/NOTES.md (avsändarens ram), notes/brief.md, filmens stämning (mood i film.json) och de länkade designsystemen (designSystems i brand/profile.json och film.json). Gör fas 1 (research → notes/research.md, med primärkällor) och fas 3 (manus → script/script.md) enligt skillen, i projektets läge och längd. Ersätt demon helt, även data.ts där det behövs. Låt en oberoende subagent granska manus och research mot primärkällorna och åtgärda allt som är MUST. Kör sedan python3 tools/build_timeline.py. Avsluta med en kort sammanfattning av manuset och det jag behöver godkänna.",
+      "Läs brand/NOTES.md (profilens ram), notes/brief.md, filmens stämning (mood i film.json) och de länkade designsystemen (designSystems i brand/profile.json och film.json). Gör fas 1 (research → notes/research.md, med primärkällor) och fas 3 (manus → script/script.md) enligt skillen, i projektets läge och längd. Ersätt demon helt, även data.ts där det behövs. Låt en oberoende subagent granska manus och research mot primärkällorna och åtgärda allt som är MUST. Kör sedan python3 tools/build_timeline.py. Avsluta med en kort sammanfattning av manuset och det jag behöver godkänna.",
   },
   shots: {
     label: "Bildprompter",
@@ -254,7 +254,7 @@ export const PRESETS = {
   music: {
     label: "Musikprompt",
     prompt:
-      "Skriv en prompt till Suno för bakgrundsmusiken till den här filmen. Utgå från filmens stämning (mood i film.json) inom avsändarens ram. Läs notes/brief.md, script/script.md, brand/NOTES.md (tonalitet, bildspråk och avsnittet Musik om det finns), film.json och de länkade designsystemen. Filmens längd i sekunder är durationInFrames delat med fps i video/src/timeline/master.json. Musiken ska ligga lågt under en berättarröst: instrumental, jämn, utan dramatiska höjningar, drops eller långt intro, och den ska gå att loopa. Anpassa stämning, tempo i BPM, instrument och energi efter filmens budskap, målgrupp och avsändare. Skriv JSON till music/suno-prompt.json med fälten title (kort, på svenska), styles (på engelska, kommaseparerade, högst 900 tecken), exclude (på engelska, kommaseparerade: alltid vocals och choir, plus det som skulle störa just den här filmen), lengthSeconds (filmens längd plus 10, avrundat), instrumental (true) och why (på svenska, en eller två meningar om varför musiken passar filmen). Ändra inget annat i projektet och kör inga betalda steg. Avsluta med en mening om stämningen du valde.",
+      "Skriv en prompt till Suno för bakgrundsmusiken till den här filmen. Utgå från filmens stämning (mood i film.json) inom profilens ram. Läs notes/brief.md, script/script.md, brand/NOTES.md (tonalitet, bildspråk och avsnittet Musik om det finns), film.json och de länkade designsystemen. Filmens längd i sekunder är durationInFrames delat med fps i video/src/timeline/master.json. Musiken ska ligga lågt under en berättarröst: instrumental, jämn, utan dramatiska höjningar, drops eller långt intro, och den ska gå att loopa. Anpassa stämning, tempo i BPM, instrument och energi efter filmens budskap, målgrupp och avsändare. Skriv JSON till music/suno-prompt.json med fälten title (kort, på svenska), styles (på engelska, kommaseparerade, högst 900 tecken), exclude (på engelska, kommaseparerade: alltid vocals och choir, plus det som skulle störa just den här filmen), lengthSeconds (filmens längd plus 10, avrundat), instrumental (true) och why (på svenska, en eller två meningar om varför musiken passar filmen). Ändra inget annat i projektet och kör inga betalda steg. Avsluta med en mening om stämningen du valde.",
   },
   review: {
     label: "Granska scenerna",
@@ -341,7 +341,7 @@ export function approve(id, step) {
   if (step === "review" && !summary(id).watch) throw Object.assign(new Error("Filmen har ändrats sedan snabbversionen gjordes: gör en ny och titta på den först"), { status: 409 });
   const cur = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {};
   saveApp(id, { approved: { ...(cur.approved || {}), [step]: Date.now() } });
-  logLine(id, `godkänt i appen: ${{ document: "förslaget ur dokumentet", script: "manuset", review: "förhandsvisningen" }[step]}`);
+  logLine(id, `godkänt i appen: ${{ document: "förslaget ur dokumentet", script: "manuset", review: "snabbversionen" }[step]}`);
 }
 
 /** Show one finished file selected in Finder. */

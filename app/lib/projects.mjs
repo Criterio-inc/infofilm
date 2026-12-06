@@ -195,6 +195,13 @@ export function profileDiff(id) {
 
 const mtime = (f) => (existsSync(f) ? statSync(f).mtimeMs : 0);
 
+// the profiles' names as they are now, kept for a moment (the film list asks once per film)
+let names = { at: 0, map: {} };
+const liveName = (id) => {
+  if (Date.now() - names.at > 2000) names = { at: Date.now(), map: Object.fromEntries(listProfiles().map((p) => [p.id, p.name])) };
+  return names.map[id] || "";
+};
+
 export function summary(id) {
   const dir = path.join(loadConfig().filmsPath, id);
   const film = readJson(path.join(dir, "film.json"), {});
@@ -213,7 +220,7 @@ export function summary(id) {
     mode: film.mode || "film",
     formats: film.formats || ["16:9"],
     profile: film.profile || "",
-    profileName: brand.name || film.profile || "",
+    profileName: liveName(film.profile) || brand.name || film.profile || "",
     palette: brand.palette || {},
     brief: existsSync(path.join(dir, "notes/brief.md")),
     demo: /^status:\s*demo/m.test(script),
@@ -372,7 +379,7 @@ export function writeBrief(dir, b) {
     "",
     b.notes || "",
     "",
-    ...(b.designSystems?.length ? ["## Designsystem för den här filmen", "", "Utöver avsändarens (brand/profile.json). Läs dem före manus, bildprompter och scener.", "", ...b.designSystems.map((d) => `- ${d.url}`), ""] : []),
+    ...(b.designSystems?.length ? ["## Designsystem för den här filmen", "", "Utöver profilens (brand/profile.json). Läs dem före manus, bildprompter och scener.", "", ...b.designSystems.map((d) => `- ${d.url}`), ""] : []),
   ];
   writeFileSync(path.join(dir, "notes/brief.md"), lines.join("\n"));
 }

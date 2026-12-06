@@ -1,6 +1,6 @@
 {
   "_doc": "A profile is the look and sound one client (or one house style) keeps across every film. See profiles/README.md.",
-  "name": "Newsreel (the original house style)",
+  "name": "Journalfilmen",
   "language": "en",
   "locale": "en-US",
   "kicker": "The Journal",
