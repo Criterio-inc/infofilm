@@ -152,85 +152,183 @@ async function projectsPage() {
   if (list.some((p) => p.running)) refreshTimer = setInterval(() => (location.hash.slice(1) === "/" || !location.hash ? projectsPage() : null), 5000);
 }
 
-// ── new film ──
+// ── new film: a guide in six steps, one choice at a time ──
+const WSTEPS = ["Välj profil", "Välj typ", "Välj format", "Berätta om filmen", "Välj känsla", "Kontrollera och skapa"];
+const WSHORT = ["Profil", "Typ", "Format", "Innehåll", "Känsla", "Skapa"];
 function newPage(preselect) {
   const profiles = state.profiles.filter((p) => !p.template);
+  const start = profiles.find((p) => p.id === preselect) || profiles.find((p) => p.id === "critero") || profiles[0];
+  const pick = (list) => list.map((p) => `<label class="pick"><input type="radio" name="profile" value="${esc(p.id)}" ${p.id === start?.id ? "checked" : ""}>${profileCard(p, { tag: "div" })}</label>`).join("");
+  const mine = profiles.filter(isMine);
+  const house = profiles.filter((p) => !isMine(p));
   app.innerHTML = `
-    <form class="panel stack" id="newf" style="max-width:820px;margin:0 auto">
-      <div><h1>Ny film</h1><p class="muted">Projektet skapas i ${esc(state.config.filmsPath)}, i den profil du väljer.</p></div>
-      <div>
-        <label>Titel</label><input type="text" name="title" required placeholder="Budgeten på en minut">
-        <label>Profil <span class="hint">– profilen styr färger, typsnitt, logga, bildstil och röst</span></label>
-        <select name="profile">${profiles.map((p) => `<option value="${esc(p.id)}" ${p.id === preselect ? "selected" : ""}>${esc(p.name)}${p.placeholder ? " (platshållare)" : ""}${p.template ? " – mall" : ""}</option>`).join("")}</select>
-        <div class="small muted" id="profinfo" style="margin-top:6px"></div>
+    <form class="wizard" id="newf" novalidate>
+      <div class="whead">
+        <h1>Ny film</h1>
+        <ol class="wbar">${WSHORT.map((t, i) => `<li><button type="button" data-goto="${i}"><span class="n">${i + 1}</span>${t}</button></li>`).join("")}</ol>
       </div>
-      <div>
-        <label>Typ</label>
-        <div class="choice">
-          <label><input type="radio" name="mode" value="klipp" checked><span><b>Klipp</b><span class="small muted">30–90 s, ett budskap: krok, 1–3 scener, slutkort med logga</span></span></label>
-          <label><input type="radio" name="mode" value="film"><span><b>Film</b><span class="small muted">2–15 min i delar</span></span></label>
+
+      <section class="wstep" data-w="0">
+        <h2 class="big">1 · Välj profil</h2>
+        <p class="muted">Profilen bestämmer hur filmen ser ut och låter: färger, typsnitt, logga, bildstil och berättarröst. Bilderna visar hur en film i profilen ser ut.</p>
+        ${mine.length ? `<h3>Mina profiler</h3><div class="grid pgrid">${pick(mine)}</div>` : ""}
+        ${house.length ? `<h3>Husstilar</h3><div class="grid pgrid">${pick(house)}</div>` : ""}
+        <p class="small muted" style="margin-top:14px">Saknas profilen du vill ha? <a href="#/profiler">Skapa en ny under Profiler</a> och kom tillbaka hit.</p>
+      </section>
+
+      <section class="wstep panel" data-w="1" hidden>
+        <h2 class="big">2 · Välj typ</h2>
+        <p class="muted">Ett kort klipp med ett enda budskap, eller en längre film i flera delar.</p>
+        <div class="choice bigchoice">
+          <label><input type="radio" name="mode" value="klipp" checked><span><b>Klipp</b><span class="small muted">30 till 90 sekunder. Ett budskap: en krok, en till tre scener och ett slutkort med logga. Passar sociala medier och intranät.</span></span></label>
+          <label><input type="radio" name="mode" value="film"><span><b>Film</b><span class="small muted">2 till 15 minuter i delar. Passar utbildning, föredrag och längre förklaringar.</span></span></label>
         </div>
-        <label>Format</label>
-        <div class="choice">
-          <label><input type="checkbox" name="formats" value="16:9" checked><span><b>16:9 liggande</b><span class="small muted">webb, YouTube, presentationer</span></span></label>
-          <label><input type="checkbox" name="formats" value="1:1" checked><span><b>1:1 kvadrat</b><span class="small muted">LinkedIn, Facebook</span></span></label>
-          <label><input type="checkbox" name="formats" value="9:16"><span><b>9:16 stående</b><span class="small muted">Reels, Stories</span></span></label>
+        <label>Hur lång?</label>
+        <div class="choice chips4" id="len"></div>
+      </section>
+
+      <section class="wstep panel" data-w="2" hidden>
+        <h2 class="big">3 · Välj format</h2>
+        <p class="muted">Välj ett eller flera. Filmen görs i varje format du väljer, och det första blir huvudformatet. Fler format tar längre tid att göra färdiga.</p>
+        <div class="choice bigchoice">
+          <label><input type="checkbox" name="formats" value="16:9"><span><i class="fshape" style="aspect-ratio:16/9"></i><b>16:9 liggande</b><span class="small muted">Webb, YouTube, presentationer</span></span></label>
+          <label><input type="checkbox" name="formats" value="1:1"><span><i class="fshape" style="aspect-ratio:1/1"></i><b>1:1 kvadrat</b><span class="small muted">LinkedIn, Facebook</span></span></label>
+          <label><input type="checkbox" name="formats" value="9:16"><span><i class="fshape" style="aspect-ratio:9/16"></i><b>9:16 stående</b><span class="small muted">Reels, Stories</span></span></label>
         </div>
-      </div>
-      <div>
-        <h2>Brief</h2>
-        <label>Ämne <span class="hint">– vad filmen handlar om</span></label><textarea name="topic" required placeholder="Hur kommunens budget fördelas och vad som ändras 2027"></textarea>
+      </section>
+
+      <section class="wstep panel" data-w="3" hidden>
+        <h2 class="big">4 · Berätta om filmen</h2>
+        <p class="muted">Det här blir briefen som Claude skriver manuset efter. Titel och ämne räcker, resten gör filmen träffsäkrare.</p>
+        <label>Titel</label><input type="text" name="title" placeholder="Budgeten på en minut">
+        <label>Ämne <span class="hint">– vad filmen handlar om</span></label><textarea name="topic" placeholder="Hur kommunens budget fördelas och vad som ändras 2027"></textarea>
         <div class="two">
-          <div><label>Målgrupp</label><input type="text" name="audience" placeholder="Medborgare, chefer, medarbetare …"></div>
-          <div><label>Kanal</label><select name="channel"><option>LinkedIn</option><option>Webbplats</option><option>Intranät</option><option>Möte / presentation</option><option>YouTube</option><option>Annat</option></select></div>
-          <div><label>Längd</label><select name="length" id="len"></select></div>
-          <div><label>Syfte <span class="hint">– det tittaren ska ta med sig</span></label><input type="text" name="purpose"></div>
+          <div><label>Målgrupp <span class="hint">– vem ska se den?</span></label><input type="text" name="audience" placeholder="Medborgare, chefer, medarbetare …"></div>
+          <div><label>Kanal <span class="hint">– var ska den visas?</span></label><select name="channel"><option>LinkedIn</option><option>Webbplats</option><option>Intranät</option><option>Möte / presentation</option><option>YouTube</option><option>Annat</option></select></div>
         </div>
-        <label>Underlag <span class="hint">– länkar, siffror, källor, vad som måste med eller inte får sägas</span></label><textarea name="notes"></textarea>
+        <label>Syfte <span class="hint">– det tittaren ska ta med sig</span></label><input type="text" name="purpose">
+        <label>Underlag <span class="hint">– valfritt: länkar, siffror, källor, vad som måste med eller inte får sägas</span></label><textarea name="notes" rows="2"></textarea>
         <label>Utgå från ett dokument <span class="hint">– valfritt: en presentation, en PDF eller ett Word-dokument som Claude läser och gör filmen av</span></label>
         <input type="file" id="newdocs" multiple accept="${DOC_ACCEPT}">
         <div class="small muted" id="docinfo" style="margin-top:4px">Claude läser varje sida och talaranteckningarna, och föreslår vad filmen ska säga innan manuset skrivs. Keynote och Pages: spara som PDF eller PowerPoint först.</div>
-      </div>
-      <div>
-        <h2>Stämning</h2>
-        <p class="small muted" style="margin-top:-4px">Profilens utseende och tonalitet ligger fast. Stämningen styr tempo, bilder, musik och tilltal i just den här filmen.</p>
+      </section>
+
+      <section class="wstep panel" data-w="4" hidden>
+        <h2 class="big">5 · Välj känsla</h2>
+        <p class="muted">Profilens utseende och tonalitet ligger fast. Stämningen styr tempo, bilder, musik och tilltal i just den här filmen.</p>
         <div class="choice moods">${MOODS.map(([v, l, d], i) => `<label><input type="radio" name="mood" value="${v}" ${i === 0 ? "checked" : ""}><span><b>${l}</b><span class="small muted">${d}</span></span></label>`).join("")}</div>
         <input type="text" name="moodOwn" placeholder="Eller med egna ord, till exempel ”somrig och lite nostalgisk”" style="margin-top:8px">
-        <div class="two">
-          <div><label>Slutkortets rad</label><input type="text" name="endLine" id="endline"></div>
-          <div><label>Kicker <span class="hint">– valfritt, liten text i titelbandet</span></label><input type="text" name="kicker"></div>
-          <div><label>Godkänner filmen <span class="hint">– valfritt</span></label><input type="text" name="approver"></div>
-        </div>
         <label>Bakgrundsmusik <span class="hint">– en lugn slinga lågt under rösten, eller ingen</span></label><select name="music" id="musicsel"></select>
-        <label>Designsystem <span class="hint">– valfritt: länkar eller mappar för just den här filmen, utöver profilens (en per rad). Claude läser dem före manus, bildprompter och scener.</span></label><textarea name="designSystems" rows="2" placeholder="https://claude.ai/…"></textarea>
+        <div class="small muted" id="musicinfo" style="margin-top:4px"></div>
+      </section>
+
+      <section class="wstep panel" data-w="5" hidden>
+        <h2 class="big">6 · Kontrollera och skapa</h2>
+        <p class="muted">Stämmer det här? Manus, stämning och musik går att ändra i filmen efteråt.</p>
+        <table class="wsum" id="wsum"></table>
+        <details style="margin-top:14px"><summary>Fler val</summary>
+          <div class="two">
+            <div><label>Slutkortets rad <span class="hint">– texten på sista bilden</span></label><input type="text" name="endLine" id="endline"></div>
+            <div><label>Kicker <span class="hint">– valfritt, liten text i titelbandet</span></label><input type="text" name="kicker"></div>
+            <div><label>Godkänner filmen <span class="hint">– valfritt</span></label><input type="text" name="approver"></div>
+          </div>
+          <label>Designsystem <span class="hint">– valfritt: länkar eller mappar för just den här filmen, utöver profilens (en per rad). Claude läser dem före manus, bildprompter och scener.</span></label><textarea name="designSystems" rows="2" placeholder="https://claude.ai/…"></textarea>
+        </details>
+        <label class="row" style="font-weight:400;margin-top:14px"><input type="checkbox" name="startClaude" checked> <span id="startlbl">Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)</span></label>
+        <div id="newlog" style="margin-top:10px"></div>
+      </section>
+
+      <div class="wfoot">
+        <button type="button" id="wback">← Tillbaka</button>
+        <span class="muted small" id="newstatus"></span>
+        <button type="button" class="primary" id="wnext"></button>
+        <button type="submit" class="primary" id="wcreate" hidden>Skapa filmen</button>
       </div>
-      <label class="row" style="font-weight:400"><input type="checkbox" name="startClaude" checked> <span id="startlbl">Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)</span></label>
-      <div class="row"><button class="primary" type="submit">Skapa filmen</button><span class="muted small" id="newstatus"></span></div>
-      <div id="newlog"></div>
     </form>`;
   const f = $("#newf");
+  let step = preselect && start?.id === preselect ? 1 : 0;
+  let reached = step;
+  let formatsTouched = false;
   const lengths = () => {
-    const klipp = f.mode.value === "klipp";
-    $("#len").innerHTML = (klipp ? ["30 sekunder", "45 sekunder", "60 sekunder", "90 sekunder"] : ["3 minuter", "5 minuter", "8 minuter", "12 minuter"]).map((x, i) => `<option ${i === 2 - (klipp ? 0 : 1) ? "selected" : ""}>${x}</option>`).join("");
+    const klipp = val("mode") === "klipp";
+    $("#len").innerHTML = (klipp ? ["30 sekunder", "45 sekunder", "60 sekunder", "90 sekunder"] : ["3 minuter", "5 minuter", "8 minuter", "12 minuter"]).map((x, i) => `<label><input type="radio" name="length" value="${x}" ${i === 2 - (klipp ? 0 : 1) ? "checked" : ""}><span><b>${x}</b></span></label>`).join("");
   };
+  const val = (n) => String(new FormData(f).get(n) || "");
+  const chosen = () => state.profiles.find((x) => x.id === val("profile"));
   const prof = () => {
-    const p = state.profiles.find((x) => x.id === f.profile.value);
-    const ds = p?.designSystems ? ` · ${p.designSystems === 1 ? "ett länkat designsystem" : `${p.designSystems} länkade designsystem`}` : "";
+    const p = chosen();
     const loops = p?.loops || [];
-    $("#musicsel").innerHTML = [["none", "Ingen bakgrundsmusik"], ...loops.map((m) => [m.key, `Slingan ${m.label}`])].map(([v, l]) => `<option value="${esc(v)}" ${v === (p?.loop || "none") ? "selected" : ""}>${esc(l)}</option>`).join("")
-      + (loops.length ? "" : `<option disabled>Profilen har inga slingor än – lägg till under Profiler</option>`);
-    // the sender's end-card line and formats as a start; the film may differ
-    if (!f.endLine.dataset.touched) f.endLine.value = p?.endLine || "";
-    f.querySelectorAll("input[name=formats]").forEach((c) => (c.checked = (p?.formats || ["16:9", "1:1"]).includes(c.value)));
-    $("#profinfo").innerHTML = p ? `${swatch(p.palette)} ${p.placeholder ? `<span class="warn">Profilen har platshållare för färger och logga – fyll i den innan filmen ska ut.</span>` : esc(p.language || "")}${ds}` : "";
+    $("#musicsel").innerHTML = [["none", "Ingen bakgrundsmusik"], ...loops.map((m) => [m.key, `Slingan ${m.label}`])].map(([v, l]) => `<option value="${esc(v)}" ${v === (p?.loop || "none") ? "selected" : ""}>${esc(l)}</option>`).join("");
+    $("#musicinfo").textContent = loops.length ? "" : `${p?.name || "Profilen"} har inga musikslingor än. Du kan lägga till musik senare, i filmen eller under Profiler.`;
+    // the profile's end-card line and formats as a start; the film may differ
+    if (!$("#endline").dataset.touched) $("#endline").value = p?.endLine || "";
+    if (!formatsTouched) f.querySelectorAll("input[name=formats]").forEach((c) => (c.checked = (p?.formats || ["16:9", "1:1"]).includes(c.value)));
   };
-  f.endLine.addEventListener("input", () => (f.endLine.dataset.touched = "1"));
+  $("#endline").addEventListener("input", () => ($("#endline").dataset.touched = "1"));
+  // what stops the step from being left, or "" when it is filled in
+  const lacks = (i) => {
+    if (i === 0 && !chosen()) return "Välj en profil";
+    if (i === 2 && !new FormData(f).getAll("formats").length) return "Välj minst ett format";
+    if (i === 3 && !val("title").trim()) return "Ge filmen en titel";
+    if (i === 3 && !val("topic").trim() && !$("#newdocs").files.length) return "Skriv vad filmen handlar om, eller välj ett dokument";
+    return "";
+  };
+  const summaryRows = () => {
+    const fd = new FormData(f);
+    const p = chosen();
+    const d = [...$("#newdocs").files];
+    const mood = String(fd.get("moodOwn") || "").trim() || moodLabel(fd.get("mood"));
+    const rows = [
+      [0, "Profil", `${swatch(p?.palette)} ${esc(p?.name || "")}`],
+      [1, "Typ och längd", `${modeName(fd.get("mode"))}, ${esc(fd.get("length") || "")}`],
+      [2, "Format", esc(list(fd.getAll("formats")))],
+      [3, "Titel", esc(fd.get("title"))],
+      [3, "Ämne", esc(fd.get("topic")) || `<span class="muted">Claude föreslår ämnet ur dokumentet</span>`],
+      [3, "Målgrupp", esc(fd.get("audience")) || `<span class="muted">inte angiven</span>`],
+      [3, "Syfte", esc(fd.get("purpose")) || `<span class="muted">inte angivet</span>`],
+      [3, "Kanal", esc(fd.get("channel"))],
+      ...(d.length ? [[3, "Dokument", esc(list(d.map((x) => x.name)))]] : []),
+      [4, "Stämning", esc(mood)],
+      [4, "Bakgrundsmusik", esc($("#musicsel").selectedOptions[0]?.textContent || "Ingen bakgrundsmusik")],
+    ];
+    $("#wsum").innerHTML = rows.map(([i, k, v]) => `<tr><th>${k}</th><td>${v}</td><td><button type="button" class="link small" data-goto="${i}">Ändra</button></td></tr>`).join("");
+    $("#wsum").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => go(Number(b.dataset.goto))));
+  };
+  const go = (i) => {
+    // forward only past steps that are filled in
+    for (let k = step; k < i; k++) {
+      const why = lacks(k);
+      if (why) {
+        toast(why);
+        i = k;
+        break;
+      }
+    }
+    step = i;
+    reached = Math.max(reached, step);
+    f.querySelectorAll(".wstep").forEach((s) => (s.hidden = Number(s.dataset.w) !== step));
+    f.querySelectorAll(".wbar button").forEach((b, k) => {
+      b.classList.toggle("on", k === step);
+      b.classList.toggle("done", k < step || (k <= reached && k !== step));
+      b.disabled = k > reached + 1;
+    });
+    $("#wback").hidden = step === 0;
+    $("#wnext").hidden = step === WSTEPS.length - 1;
+    $("#wcreate").hidden = step !== WSTEPS.length - 1;
+    if (step < WSTEPS.length - 1) $("#wnext").textContent = `Nästa: ${WSTEPS[step + 1]} →`;
+    if (step === 0) $("#newstatus").textContent = chosen() ? `Vald profil: ${chosen().name}` : "";
+    else $("#newstatus").textContent = "";
+    if (step === WSTEPS.length - 1) summaryRows();
+    window.scrollTo({ top: 0 });
+  };
+  f.querySelectorAll(".wbar [data-goto]").forEach((b) => b.addEventListener("click", () => go(Number(b.dataset.goto))));
+  $("#wnext").addEventListener("click", () => go(step + 1));
+  $("#wback").addEventListener("click", () => go(step - 1));
   const docs = () => [...$("#newdocs").files];
   $("#newdocs").addEventListener("change", () => {
     const d = docs();
     // with a document the topic can come from it, and Claude starts by reading it
-    f.topic.required = !d.length;
-    f.topic.placeholder = d.length ? "Valfritt: Claude föreslår ämnet ur dokumentet" : "Hur kommunens budget fördelas och vad som ändras 2027";
+    f.elements.topic.placeholder = d.length ? "Valfritt: Claude föreslår ämnet ur dokumentet" : "Hur kommunens budget fördelas och vad som ändras 2027";
     $("#startlbl").textContent = d.length ? "Låt Claude läsa dokumentet direkt och föreslå filmens budskap (kostar inget extra utöver ditt Claude-abonnemang)" : "Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)";
     $("#docinfo").innerHTML = d.length
       ? `${d.map((x) => `${esc(x.name)} <span class="muted">${sizeText(x.size)}</span>`).join(" · ")}<br>Innehållet skickas till Claude. Filerna ligger kvar i filmens mapp och hamnar aldrig på GitHub.${d.some((x) => /\.(key|pages)$/i.test(x.name)) ? ` <span class="warn">Keynote och Pages går inte alltid att läsa: spara som PDF eller PowerPoint om det strular.</span>` : ""}`
@@ -238,12 +336,20 @@ function newPage(preselect) {
   });
   f.addEventListener("change", (e) => {
     if (e.target.name === "mode") lengths();
-    if (e.target.name === "profile") prof();
+    if (e.target.name === "formats") formatsTouched = true;
+    if (e.target.name === "profile") {
+      prof();
+      $("#newstatus").textContent = `Vald profil: ${chosen()?.name || ""}`;
+    }
   });
   lengths();
   prof();
+  go(step);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
+    // Enter in a text field means "next" until the last step
+    if (step < WSTEPS.length - 1) return go(step + 1);
+    for (let k = 0; k < WSTEPS.length - 1; k++) if (lacks(k)) return go(k), toast(lacks(k));
     const fd = new FormData(f);
     const b = Object.fromEntries(fd.entries());
     b.formats = fd.getAll("formats");
@@ -259,9 +365,10 @@ function newPage(preselect) {
       if (!String(b.topic || "").trim()) b.topic = `Det som dokumentet ${list(d.map((x) => x.name))} handlar om`;
     }
     f.querySelector("button[type=submit]").disabled = true;
+    $("#wback").disabled = true;
     try {
       const { id, job } = await api("projects", { body: b });
-      $("#newstatus").textContent = "Skapar projektet (installerar verktygen, ca en minut) …";
+      $("#newstatus").textContent = "Skapar filmen …";
       watchJob(job.id, $("#newlog"), async (status) => {
         if (status === "done" && d.length) {
           const pid = encodeURIComponent(id);
@@ -279,11 +386,13 @@ function newPage(preselect) {
         else {
           $("#newstatus").innerHTML = `Det gick inte, se loggen. Projektet finns ändå: <a href="#/p/${encodeURIComponent(id)}">öppna det</a> och be Claude titta på felet, eller välj en annan titel.`;
           f.querySelector("button[type=submit]").disabled = false;
+          $("#wback").disabled = false;
         }
       });
     } catch (err) {
       toast(err.message);
       f.querySelector("button[type=submit]").disabled = false;
+      $("#wback").disabled = false;
     }
   });
 }
