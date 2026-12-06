@@ -1,6 +1,7 @@
 {
   "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
   "name": "Ny tid",
+  "about": "Svensk affisch från omkring 1950, målad i gouache. Lugn, ljus och framåtblickande. Passar samhällsinformation och förändringsresor.",
   "language": "sv",
   "locale": "sv-SE",
   "formats": [

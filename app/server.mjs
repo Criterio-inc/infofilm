@@ -12,7 +12,8 @@ import { approve, createProject, deleteProject, PRESETS, reveal, revealFile, run
 import { APP_DIR, KEYS, SKILL_DIR, checkKey, loadConfig, loadSecrets, saveConfig, saveSecrets, toolEnv } from "./lib/config.mjs";
 import { getJob, projectJobs, runningJob, stopAll, stopJob, summary as jobSummary } from "./lib/jobs.mjs";
 import { detail, listProfiles, listProjects, profileDiff, projectDir, saveApp } from "./lib/projects.mjs";
-import { createProfile, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
+import { pruneThumbs, thumb } from "./lib/thumbs.mjs";
+import { createProfile, examplesFromFilm, gallery, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
 import { startJob } from "./lib/jobs.mjs";
 
 const PORT = Number(process.env.INFOFILM_PORT || loadConfig().port || 4747);
@@ -155,7 +156,7 @@ async function api(req, res, url) {
       config: { filmsDir: c.filmsDir, filmsPath: c.filmsPath, profilesDir: c.profilesDir, browserExecutable: c.browserExecutable, skillDir: SKILL_DIR },
       keys: Object.fromEntries(KEYS.map((k) => [k, secrets[k] ? "sparad" : process.env[k] ? "från miljön" : ""])),
       checks: await getChecks(url.searchParams.has("recheck")),
-      profiles: listProfiles().map(({ dir, ...p }) => p),
+      profiles: gallery(),
       presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, v.label])),
       platform: process.platform,
       path: toolEnv().PATH,
@@ -318,7 +319,7 @@ async function profilesApi(req, res, parts) {
     return { jobs: projectJobs(jobKey(pid)), running: r ? jobSummary(r) : null };
   };
   if (!id && m === "GET") {
-    return json(res, 200, { root: ownRoot(), profiles: listProfiles().map(({ dir, ...p }) => ({ ...p, own: path.dirname(dir) === ownRoot(), running: runningJob(jobKey(p.id)) ? jobSummary(runningJob(jobKey(p.id))) : null })) });
+    return json(res, 200, { root: ownRoot(), profiles: gallery().map((p) => ({ ...p, running: runningJob(jobKey(p.id)) ? jobSummary(runningJob(jobKey(p.id))) : null })) });
   }
   if (!id && m === "POST") {
     const { id: nid, job } = createProfile((await body(req)).name);
@@ -357,6 +358,7 @@ async function profilesApi(req, res, parts) {
     return json(res, 200, { ok: true });
   }
   if (act === "preview") return json(res, 202, { job: jobSummary(previewProfile(id)) });
+  if (act === "examples-from-film") return json(res, 200, examplesFromFilm(id));
   if (act === "delete") return json(res, 200, deleteProfile(id));
   return json(res, 404, { error: "finns inte" });
 }
@@ -376,6 +378,26 @@ const server = http.createServer(async (req, res) => {
       const file = profileFile(decodeURIComponent(id), decodeURIComponent(rest.join("/")));
       if (!existsSync(file)) return json(res, 404, { error: "finns inte" });
       return sendFile(req, res, file, { untrusted: true });
+    }
+
+    // a small copy of a picture, for lists and galleries: /thumb/p/<profile>/<file> or /thumb/f/<film>/<file>, ?w=240|480|960
+    if (url.pathname.startsWith("/thumb/")) {
+      const [, , kind, id, ...rest] = url.pathname.split("/");
+      const rel = decodeURIComponent(rest.join("/"));
+      let file;
+      if (kind === "p") {
+        if (!/^examples\/[^/]+\.(jpe?g|png|webp)$/i.test(rel)) return json(res, 403, { error: "inte tillåtet" });
+        file = profileFile(decodeURIComponent(id), rel);
+      } else if (kind === "f") {
+        if (!/^video\/public\/img\/[^/]+\.jpg$/.test(rel) || rel.includes("..")) return json(res, 403, { error: "inte tillåtet" });
+        file = path.join(projectDir(decodeURIComponent(id)), rel);
+      } else return json(res, 404, { error: "finns inte" });
+      if (!existsSync(file)) return json(res, 404, { error: "finns inte" });
+      const small = await thumb(file, url.searchParams.get("w"));
+      const st = statSync(small);
+      // the address carries the picture's date where it can change, so the browser may keep the copy
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": st.size, "Cache-Control": url.searchParams.has("v") ? "max-age=31536000, immutable" : "max-age=300" });
+      return createReadStream(small).pipe(res);
     }
 
     if (url.pathname.startsWith("/files/")) {
@@ -412,4 +434,11 @@ server.on("error", (e) => {
   console.error(e.code === "EADDRINUSE" ? `porten ${PORT} används redan – körs appen redan?` : e.message);
   process.exit(1);
 });
-server.listen(PORT, "127.0.0.1", () => console.log(`Infofilm: http://localhost:${PORT}`));
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Infofilm: http://localhost:${PORT}`);
+  try {
+    pruneThumbs();
+  } catch {
+    /* the cache is only a cache */
+  }
+});

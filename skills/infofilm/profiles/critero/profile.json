@@ -1,6 +1,7 @@
 {
   "_doc": "Critero Consulting AB's own profile and the default for new films (scripts/new_film.sh). The look follows www.criteroconsulting.se (assets/css/site.css :root, assets/fonts, assets/img/logga, read 2026-10-19); the house design system (designSystems) fills what the site leaves open. NOTES.md maps each role to its source.",
   "name": "Critero Consulting AB",
+  "about": "Lugn och saklig. Stiliserade landskap och rum i grönt och sand, med en liten orange accent. Passar filmer som förklarar förändring, ledning och arbetssätt.",
   "language": "sv",
   "locale": "sv-SE",
   "kicker": "",

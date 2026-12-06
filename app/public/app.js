@@ -986,21 +986,57 @@ const ROLES = [
   ["backdrop", "Bakgrunden bakom kortet"], ["backdropLight", "Bakgrund, ljusare del"], ["dim", "Bilden tonas mot (under plattor)"],
 ];
 
+// a thumbnail's address at a width the server makes (240, 480 or 960)
+const exThumb = (e, w = 480) => `${e.thumb}${e.thumb.includes("?") ? "&" : "?"}w=${w}`;
+// the user's own profiles (and the default one) apart from the house styles that come with the app
+const isMine = (p) => p.own || p.id === "critero";
+
+/** A profile as a card: what a film in it looks like (example pictures over the profile's own title band),
+ * and what it suits. `tag` and `attrs` make it a link (the profiles page) or a choice (the new-film guide). */
+function profileCard(p, { tag = "a", attrs = "", extra = "" } = {}) {
+  const ex = p.examples?.list || [];
+  const pal = p.palette || {};
+  const band = esc(pal.band || "#0b3d5c");
+  const shots = ex.length
+    ? `<div class="pshots n${Math.min(ex.length, 3)}">${ex.slice(0, 3).map((e, i) => `<img loading="lazy" src="${esc(exThumb(e, i === 0 ? 480 : 240))}" alt="">`).join("")}</div>`
+    : `<div class="pshots none" style="background:linear-gradient(135deg,${band},${esc(pal.accent || "#1e9bd7")})"><span>Inga bildexempel än</span></div>`;
+  return `<${tag} class="panel card pcard" ${attrs}>
+      ${shots}
+      <div class="pband" style="background:${band};color:${esc(pal.bandText || "#fff")}">${esc(p.name)}</div>
+      <div class="body">
+        <p class="small pabout">${p.placeholder ? `<span class="warn">Profilen är inte ifylld än: färger, typsnitt och logga är platshållare.</span>` : esc(p.about || "Egen profil.")}</p>
+        <div class="spread small muted"><span>${swatch(pal)}${p.font ? ` ${esc(p.font)}` : ""}</span><span>${p.running ? `${esc(p.running.title)} …` : p.films ? `${p.films} ${p.films === 1 ? "film" : "filmer"}` : ""}</span></div>
+        ${extra}
+      </div>
+    </${tag}>`;
+}
+
 async function customersPage() {
   const { root, profiles } = await api("profiles");
+  const shown = profiles.filter((p) => !p.template);
+  const mine = shown.filter(isMine);
+  const house = shown.filter((p) => !isMine(p));
+  const cards = (list) => list.map((p) => profileCard(p, { attrs: `href="#/profil/${encodeURIComponent(p.id)}"` })).join("");
   app.innerHTML = `
     <div class="stack">
-      <div class="spread"><div><h1>Profiler</h1><p class="muted">En profil är filmens utseende och ton: färger, typsnitt, logga, bildstil, röst och tonalitet. Gör en egen för ett företag, en kund eller ett tema, eller använd en färdig husstil. Egna profiler sparas i ${esc(root)}.</p></div></div>
-      <form class="panel row" id="newk"><input type="text" name="name" placeholder="Ny profil, t.ex. Borås Stad eller Kräftskivan" style="flex:1;min-width:220px" required><button class="primary">+ Skapa profil</button></form>
-      <div id="newklog"></div>
-      <div class="grid">${profiles.filter((p) => !p.template).map((p) => `
-        <a class="panel card" href="#/profil/${encodeURIComponent(p.id)}">
-          <div class="thumb" style="background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})">${esc(p.name)}</div>
-          <div class="body"><div class="spread"><span>${swatch(p.palette)}</span>
-            <span class="badge ${p.placeholder ? "run" : p.own ? "done" : ""}">${p.placeholder ? "platshållare" : p.template ? "mall" : p.own ? "egen" : "inbyggd"}</span></div>
-            <div class="small muted" style="margin-top:6px">${esc(p.id)} · ${esc(p.language || "")}${p.running ? ` · ${esc(p.running.title)} …` : ""}</div></div>
-        </a>`).join("")}</div>
+      <div><h1>Profiler</h1><p class="muted" style="max-width:760px">En profil är filmens utseende och ton: färger, typsnitt, logga, bildstil, röst och tonalitet. Välj en profil när du gör en film, så får filmen det utseendet. Bilderna visar hur en film i profilen ser ut.</p></div>
+      <div>
+        <div class="spread"><h2>Mina profiler</h2><button id="newkbtn">+ Ny profil</button></div>
+        <p class="small muted" style="margin:-4px 0 12px">Dina egna, till exempel ett företag, en kund eller ett tema. De sparas i ${esc(root)}.</p>
+        <form class="panel row" id="newk" hidden style="margin-bottom:16px"><input type="text" name="name" placeholder="Vad ska profilen heta? Till exempel Borås Stad eller Kräftskivan" style="flex:1;min-width:220px" required><button class="primary">Skapa profilen</button></form>
+        <div id="newklog"></div>
+        ${mine.length ? `<div class="grid pgrid">${cards(mine)}</div>` : `<p class="muted">Du har inga egna profiler än. Skapa en, eller gör film i en husstil.</p>`}
+      </div>
+      <div>
+        <h2>Husstilar</h2>
+        <p class="small muted" style="margin:-4px 0 12px">Färdiga stilar som följer med Infofilm. Ändrar du en husstil sparas ändringen som en egen kopia bland dina profiler.</p>
+        <div class="grid pgrid">${cards(house)}</div>
+      </div>
     </div>`;
+  $("#newkbtn").addEventListener("click", () => {
+    $("#newk").hidden = false;
+    $("#newk").name.focus();
+  });
   $("#newk").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector("button");
@@ -1045,13 +1081,28 @@ async function customerPage(id) {
   const fontFiles = (role) => (F[role]?.files || []).map((f) => f.file);
   const logoUrl = P.logo?.file ? pfileUrl(id, P.logo.file, Date.now()) : null;
   const DS = (P.designSystems || []).map((d) => (typeof d === "string" ? { url: d } : d));
+  const EX = k.examples || { list: [] };
 
   app.innerHTML = `
     <div class="stack">
       <div class="spread">
         <div><h1>${esc(P.name || id)}</h1><div class="muted">${swatch({ band: pal.band, primary: pal.primary, accent: pal.accent, surface: pal.surfaceLight, backdrop: pal.backdrop })} ${esc(id)} · ${k.own ? "egen profil" : "inbyggd – sparas som egen kopia när du ändrar"}</div></div>
-        <div class="row"><a class="btn" href="#/profiler">← Profiler</a><a class="btn" href="#/new?profile=${encodeURIComponent(id)}">+ Ny film</a>${k.own && id !== "_mall" ? `<button class="link danger small" data-delete-profile>Radera profilen</button>` : ""}</div>
+        <div class="row"><a class="btn" href="#/profiler">← Profiler</a>${k.own && id !== "_mall" ? `<button class="link danger small" data-delete-profile>Radera profilen</button>` : ""}</div>
       </div>
+      ${id === "_mall" ? "" : `<div class="panel showcase">
+        <div class="spread"><h2>Så här ser en film ut i den här profilen</h2><a class="btn primary" href="#/new?profile=${encodeURIComponent(id)}">+ Ny film i den här profilen</a></div>
+        ${k.about ? `<p style="margin:0 0 12px;max-width:760px">${esc(k.about)}</p>` : ""}
+        ${EX.list.length
+          ? `<div class="exrow">${EX.list.slice(0, 3).map((e) => `<figure data-zoom><img loading="lazy" src="${esc(exThumb(e, 960))}" alt="">${EX.stored && k.own && e.file ? `<figcaption><button type="button" class="link danger small" data-rm="${esc(e.file)}">ta bort</button></figcaption>` : ""}</figure>`).join("")}</div>`
+          : `<p class="muted">Profilen har inga bildexempel än. Gör en film i profilen, så visas dess bilder här, eller ladda upp egna bilder.</p>`}
+        <div class="row small" style="margin-top:10px">
+          <span class="muted">${EX.from ? `Bilderna kommer från filmen ${esc(EX.from.title)}.` : EX.list.length ? "Illustrationer i profilens bildstil. Rubriker, siffror och logga läggs på i filmen." : ""}</span>
+          <label class="link" style="margin:0;font-weight:600;cursor:pointer">Ladda upp egna exempelbilder<input type="file" id="exf" accept=".jpg,.jpeg,.png,.webp" multiple hidden></label>
+          ${k.films ? `<button type="button" class="link" data-exfilm>Ta bilder från den senaste filmen</button>` : ""}
+        </div>
+        <div class="small muted" style="margin-top:8px">${swatch({ band: pal.band, primary: pal.primary, accent: pal.accent, surface: pal.surfaceLight, backdrop: pal.backdrop })} Rubriker i ${esc(F.display?.family || "standardtypsnitt")}, text i ${esc(F.ui?.family || "standardtypsnitt")}${P.filmLook ? ", med filmkorn" : ""}${k.voice?.name ? ` · berättare ${esc(k.voice.name)}` : ""}${k.loops?.length ? ` · ${k.loops.length === 1 ? "en musikslinga" : `${k.loops.length} musikslingor`}` : ""}</div>
+      </div>
+      <h2 style="margin-bottom:-4px">Ändra profilen</h2>`}
       ${/PLACEHOLDER/i.test(P._doc || "") ? `<div class="panel banner small"><b>Platshållare.</b> Färger, typsnitt och logga är inte ifyllda än. Ladda upp material nedan och låt Claude bygga profilen, eller fyll i själv.</div>` : ""}
       <div class="cols">
         <form class="panel" id="kf">
@@ -1121,6 +1172,8 @@ async function customerPage(id) {
               <div><label>Namn</label><input type="text" name="name" value="${esc(P.name || "")}"></div>
               <div><label>Språk</label>${sel("lang", P.language === "en" ? "en" : "sv", [["sv", "Svenska (sv-SE)"], ["en", "Engelska (en-GB)"]])}</div>
             </div>
+            <label>Passar till <span class="hint">– en eller två meningar om hur profilen ser ut och vad den passar för. Visas där man väljer profil.</span></label>
+            <input type="text" name="about" maxlength="240" value="${esc(k.about || "")}">
             <label>Så låter filmerna i profilen <span class="hint">– tilltal, ord att använda och undvika, värderingar och vad som aldrig får förekomma. Claude läser den före varje manus och bildbeskrivning.</span></label>
             <textarea name="notes" rows="12" class="mono">${esc(k.notes)}</textarea>
           </div>
@@ -1192,6 +1245,17 @@ async function customerPage(id) {
   $("#logo").addEventListener("change", (e) => send([...e.target.files], "logo"));
   $("#fontf").addEventListener("change", (e) => send([...e.target.files], "font"));
   $("#musicf").addEventListener("change", (e) => send([...e.target.files], "music"));
+  $("#exf")?.addEventListener("change", (e) => send([...e.target.files], "example"));
+  app.querySelector("[data-exfilm]")?.addEventListener("click", async () => {
+    if (!(await saveIfDirty())) return;
+    try {
+      const r = await api(`${base}/examples-from-film`, { body: {} });
+      toast(`Bilderna kommer nu från ${r.film}`);
+      reload();
+    } catch (e) {
+      toast(e.message);
+    }
+  });
   const drop = $("#drop");
   drop.addEventListener("dragover", (e) => (e.preventDefault(), drop.classList.add("over")));
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -1228,7 +1292,7 @@ async function customerPage(id) {
     const sv = v("lang") === "sv";
     const body = {
       profile: {
-        name: v("name"), language: sv ? "sv" : "en", locale: sv ? "sv-SE" : "en-GB",
+        name: v("name"), about: v("about"), language: sv ? "sv" : "en", locale: sv ? "sv-SE" : "en-GB",
         motion: v("motion"), backdrop: v("backdrop"), ground: v("ground"), filmLook: v("filmLook") === "true",
         palette, fonts, card: { radius: Number(v("radius")), border: Number(v("border")) }, endCard: { url: v("end_url") },
         designSystems: v("design_systems"),

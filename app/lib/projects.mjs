@@ -87,9 +87,14 @@ export function listProfiles() {
         name: p.name || name,
         template: name.startsWith("_"),
         dir: path.join(root, name),
+        // the user's own profile (in the profiles folder), or one that comes with the app
+        own: root === loadConfig().profilesPath,
+        // what the profile looks like and suits, in a sentence (shown where a profile is chosen)
+        about: p.about || out.get(name)?.about || "",
+        font: p.fonts?.display?.family || "",
         language: p.language,
         formats: p.formats || null,
-        palette: { band: p.palette?.band, primary: p.palette?.primary, accent: p.palette?.accent, surface: p.palette?.surfaceLight, backdrop: p.palette?.backdrop },
+        palette: { band: p.palette?.band, bandText: p.palette?.bandText, primary: p.palette?.primary, accent: p.palette?.accent, surface: p.palette?.surfaceLight, backdrop: p.palette?.backdrop },
         placeholder: /PLACEHOLDER/i.test(p._doc || ""),
         designSystems: (p.designSystems || []).length,
         endLine: p.endCard?.line || "",
@@ -101,6 +106,23 @@ export function listProfiles() {
     }
   }
   return [...out.values()].sort((a, b) => (a.id === "critero" ? -1 : b.id === "critero" ? 1 : a.template - b.template || a.name.localeCompare(b.name, "sv")));
+}
+
+/** Every film's illustrations, newest film first: a light scan for the profile gallery (no timelines read). */
+export function filmPictures() {
+  const root = loadConfig().filmsPath;
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter((n) => SAFE_ID.test(n))
+    .map((n) => {
+      const film = readJson(path.join(root, n, "film.json"));
+      if (!film) return null;
+      const d = path.join(root, n, "video/public/img");
+      const images = existsSync(d) ? readdirSync(d).filter((f) => /^film-.*\.jpg$/.test(f)).sort() : [];
+      return { id: n, title: film.title || n, profile: film.profile || "", mtime: statSync(path.join(root, n, "film.json")).mtimeMs, images };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.mtime - a.mtime);
 }
 
 export function profileDir(id) {

@@ -1,6 +1,7 @@
 {
   "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
   "name": "Ångverket",
+  "about": "Steampunk. Viktoriansk ingenjörskonst i mässing, koppar och gasljus, med filmkorn. Passar teknik, system och det som händer bakom kulisserna.",
   "language": "sv",
   "locale": "sv-SE",
   "formats": [
