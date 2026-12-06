@@ -7,6 +7,9 @@ A profile is the sender's frame: everything a client keeps from film to film, it
 | `critero` | Critero Consulting AB's own look (Pär Levander's company). It is the **default**. Colours, fonts and logo come from www.criteroconsulting.se; `NOTES.md` maps each role to the site's CSS variable. |
 | `_mall` | The starting point for a new client: a clean, modern, light look with no film grain. |
 | `newsreel` | The original house style: a 1950s instructional-card newsreel with a mascot and Suno jingles. |
+| `veckorevyn` | House style: a painted Swedish weekly-magazine advertisement of the 1950s, with beaming people, halftone portraits, sunbursts and tomato red. |
+| `nytid` | House style: a Swedish public-information and travel poster from around 1950, gouache and airbrush, calm and forward-looking. |
+| `angverket` | House style: real steampunk, a Victorian engineering engraving in oil colour, brass, copper and gaslight, with film grain. |
 
 Profiles are looked up in `$INFOFILM_PROFILES/<id>` first, then here. Point `INFOFILM_PROFILES` at a private folder or repository when client material should not live in the skill's repository.
 

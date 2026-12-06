@@ -1,0 +1,76 @@
+{
+  "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
+  "name": "Veckorevyn",
+  "language": "sv",
+  "locale": "sv-SE",
+  "formats": [
+    "16:9",
+    "1:1"
+  ],
+  "kicker": "Veckorevyn",
+  "palette": {
+    "backdrop": "#1d2a44",
+    "backdropLight": "#2e4166",
+    "surfaceLight": "#f8efd9",
+    "surface": "#f3e5c6",
+    "surfaceDark": "#e6d2a8",
+    "band": "#c4261f",
+    "bandText": "#fff6e3",
+    "kicker": "#fff0b8",
+    "ink": "#1b1a1f",
+    "primary": "#c4261f",
+    "accent": "#2f8a3e",
+    "accentDark": "#23692f",
+    "signal": "#e04a1f",
+    "positive": "#2f8a3e",
+    "highlight": "#f2c230",
+    "dim": "#1d2a44",
+    "faint": "rgba(27,26,31,0.6)"
+  },
+  "fonts": {
+    "display": {
+      "family": "Shrikhand",
+      "google": true,
+      "weights": [
+        400
+      ],
+      "uppercase": false,
+      "widthEm": 0.68
+    },
+    "ui": {
+      "family": "Libre Franklin",
+      "google": true,
+      "weights": [
+        400,
+        600,
+        700
+      ]
+    },
+    "script": {
+      "family": "Yellowtail",
+      "google": true,
+      "weights": [
+        400
+      ]
+    }
+  },
+  "card": {
+    "radius": 8,
+    "border": 0,
+    "shadow": "0 22px 55px rgba(0,0,0,0.5)"
+  },
+  "plate": {
+    "radius": 6,
+    "border": 0,
+    "shadow": "0 8px 20px rgba(0,0,0,0.25)"
+  },
+  "motion": "deal",
+  "backdrop": "starbursts",
+  "filmLook": false,
+  "ground": "starburst",
+  "logo": null,
+  "endCard": {
+    "line": "",
+    "url": ""
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
+  "name": "Ny tid",
+  "language": "sv",
+  "locale": "sv-SE",
+  "formats": [
+    "16:9",
+    "1:1"
+  ],
+  "kicker": "Ny tid",
+  "palette": {
+    "backdrop": "#3d5a80",
+    "backdropLight": "#5a7aa3",
+    "surfaceLight": "#f5ecd5",
+    "surface": "#efe2c3",
+    "surfaceDark": "#e0cfa6",
+    "band": "#f1d77a",
+    "bandText": "#22303f",
+    "kicker": "#3d5a80",
+    "ink": "#22303f",
+    "primary": "#3d5a80",
+    "accent": "#4a8f95",
+    "accentDark": "#376e73",
+    "signal": "#c8372d",
+    "positive": "#5d8a4f",
+    "highlight": "#f1d77a",
+    "dim": "#22303f",
+    "faint": "rgba(34,48,63,0.6)"
+  },
+  "fonts": {
+    "display": {
+      "family": "Alfa Slab One",
+      "google": true,
+      "weights": [
+        400
+      ],
+      "uppercase": false,
+      "widthEm": 0.62
+    },
+    "ui": {
+      "family": "Archivo",
+      "google": true,
+      "weights": [
+        400,
+        600,
+        700
+      ]
+    },
+    "script": {
+      "family": "Alfa Slab One",
+      "google": true,
+      "weights": [
+        400
+      ]
+    }
+  },
+  "card": {
+    "radius": 10,
+    "border": 0,
+    "shadow": "0 18px 44px rgba(20,30,45,0.4)"
+  },
+  "plate": {
+    "radius": 8,
+    "border": 0,
+    "shadow": "0 6px 18px rgba(20,30,45,0.25)"
+  },
+  "motion": "slide",
+  "backdrop": "plain",
+  "filmLook": false,
+  "ground": "soft",
+  "logo": null,
+  "endCard": {
+    "line": "",
+    "url": ""
+  }
+}

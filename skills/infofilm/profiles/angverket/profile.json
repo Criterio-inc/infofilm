@@ -1,0 +1,84 @@
+{
+  "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
+  "name": "Ångverket",
+  "language": "sv",
+  "locale": "sv-SE",
+  "formats": [
+    "16:9",
+    "1:1"
+  ],
+  "kicker": "Ångverket",
+  "palette": {
+    "backdrop": "#24160f",
+    "backdropLight": "#3d2617",
+    "surfaceLight": "#f2e4c4",
+    "surface": "#eadab4",
+    "surfaceDark": "#dcc79a",
+    "band": "#b8862f",
+    "bandText": "#1e140d",
+    "kicker": "#2a1709",
+    "ink": "#1e140d",
+    "primary": "#a8552a",
+    "accent": "#3f7f74",
+    "accentDark": "#2e625a",
+    "signal": "#a3201c",
+    "positive": "#4f7a3a",
+    "highlight": "#e0b45a",
+    "dim": "#24160f",
+    "faint": "rgba(30,20,13,0.6)"
+  },
+  "fonts": {
+    "display": {
+      "family": "Cinzel",
+      "google": true,
+      "weights": [
+        700,
+        900
+      ],
+      "uppercase": true,
+      "widthEm": 0.74
+    },
+    "ui": {
+      "family": "EB Garamond",
+      "google": true,
+      "weights": [
+        400,
+        600,
+        700
+      ]
+    },
+    "script": {
+      "family": "Pirata One",
+      "google": true,
+      "weights": [
+        400
+      ]
+    },
+    "mono": {
+      "family": "Special Elite",
+      "google": true,
+      "weights": [
+        400
+      ]
+    }
+  },
+  "card": {
+    "radius": 6,
+    "border": 4,
+    "shadow": "0 26px 64px rgba(0,0,0,0.65), 0 4px 0 rgba(0,0,0,0.35)"
+  },
+  "plate": {
+    "radius": 4,
+    "border": 3,
+    "shadow": "0 10px 0 rgba(30,20,13,0.3)"
+  },
+  "motion": "deal",
+  "backdrop": "plain",
+  "filmLook": true,
+  "ground": "soft",
+  "logo": null,
+  "endCard": {
+    "line": "",
+    "url": ""
+  }
+}
