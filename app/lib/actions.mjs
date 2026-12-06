@@ -51,6 +51,10 @@ export function runAction(id, action, args = {}) {
 
     case "render": {
       const fmts = args.format ? [args.format] : [];
+      // a film made before the graphics card was used gets the skill's current render.sh (the
+      // film's copy is a tool, not content: no approval depends on it)
+      const rs = path.join(dir, "tools/render.sh");
+      if (existsSync(rs) && !readFileSync(rs, "utf8").includes("--gl=")) copyFileSync(path.join(SKILL_DIR, "template/tools/render.sh"), rs);
       return startJob(id, args.format ? `Rendera ${args.format}` : "Rendera alla format", [
         { label: "render.sh", cmd: "bash", args: ["tools/render.sh", ...fmts], cwd: dir, parse: (l) => (/Detected differing memory|Memory reported|docker run|lower amount/.test(l) ? null : l) },
       ], { onDone: (j) => j.status === "done" && logLine(id, `renderad i appen: ${fmts.join(", ") || (film.formats || ["16:9"]).join(", ")}`) });
@@ -152,7 +156,7 @@ export function runAction(id, action, args = {}) {
       return startJob(id, "Snabbförhandsvisning", [build(dir), {
         label: "Förhandsvisning",
         cmd: "npx",
-        args: ["remotion", "render", "src/index.ts", "Film", path.join(out, "preview.mp4"), "--scale=0.5", "--crf=26", "--concurrency=4", "--log=error", ...(browser ? [`--browser-executable=${browser}`] : [])],
+        args: ["remotion", "render", "src/index.ts", "Film", path.join(out, "preview.mp4"), "--scale=0.5", "--crf=26", "--concurrency=4", "--gl=angle", "--log=error", ...(browser ? [`--browser-executable=${browser}`] : [])],
         cwd: path.join(dir, "video"),
         parse: (l) => (/Detected differing memory|Memory reported|docker run|lower amount/.test(l) ? null : l),
       }]);
