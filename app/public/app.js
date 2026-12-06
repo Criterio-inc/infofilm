@@ -716,6 +716,7 @@ async function projectPage(id) {
         : "En snabbversion i halv upplösning av hela filmen, med röst och bilder, så att du kan titta på den här.";
       card.facts = ["Tar några minuter", "Kostar inget"];
       card.main = run('data-act="preview"', p.preview ? "Gör en ny snabbversion" : "Gör en snabbversion");
+      card.heavy = true;
     } else if (!done.review) {
       card.title = "Titta på filmen";
       card.text = `${watch.kind === "film" ? "Du tittar på den färdiga filmen. Den" : "Snabbversionen"} är gjord ${when(watch.mtime)}, efter den senaste ändringen. Är något fel, skriv det i rutan nedanför. Claude ändrar, och du gör en ny snabbversion. Annars trycker du på Ser bra ut.`;
@@ -769,6 +770,7 @@ async function projectPage(id) {
     card.text = `${esc(p.formats.join(" och "))}, med ${list(["röst", "bilder", bedOn && "musik", capOn && "textning i bild"].filter(Boolean))}.${without.length ? ` Filmen ${fresh.length ? "är" : "blir"} ${without.join(" och ")}. Vill du ha det väljer du det i Titta igenom.` : ""} Ljudnivån jämnas ut, och undertexterna följer med som en egen fil.${fresh.length ? " Har du ändrat något gör du om filmerna." : ""}`;
     card.facts = fresh.length ? [] : [`Tar några minuter${p.formats.length > 1 ? " per format" : ""}`, "Kostar inget"];
     card.main = run('data-act="render"', fresh.length ? "Gör filmerna igen" : "Gör de färdiga filmerna", !fresh.length);
+    card.heavy = true;
     card.body = fresh.length
       ? `<div class="stack">${fresh.map((r) => `<div class="file"><video controls preload="metadata" src="${fileUrl(id, "out/" + r.name, r.mtime)}"></video>${fileRow(r)}</div>`).join("")}${subs.map((r) => fileRow(r, "undertexter")).join("")}</div>`
       : "";
@@ -822,6 +824,7 @@ async function projectPage(id) {
         ${wait}
         <p class="muted">${card.text}</p>
         ${card.facts.length ? `<div class="facts">${card.facts.map((f) => `<span>${f}</span>`).join("")}</div>` : ""}
+        ${card.heavy && !busy ? (p.renderNotes || []).map((n) => `<p class="warn small" style="margin:8px 0 0">${esc(n)}</p>`).join("") : ""}
         ${status}
         <div class="row" style="margin-top:12px">${card.main}</div>
         ${card.body ? `<div style="margin-top:16px">${card.body}</div>` : ""}
@@ -1544,12 +1547,69 @@ function settingsPage() {
         </details>
         <div class="row" style="margin-top:16px"><button class="primary">Spara</button><button type="button" class="danger" data-quit>Avsluta appen</button></div>
       </form>
+      <div class="panel" id="lagring"><h2>Minne och lagring</h2><p class="small muted">Räknar …</p></div>
       <div class="panel" id="trash"><h2>Papperskorgen</h2><p class="small muted">Laddar …</p></div>
     </div>`;
   $("[data-recheck]").addEventListener("click", async () => {
     state = await api("state?recheck=1");
     settingsPage();
   });
+  // the machine, and what Infofilm keeps on the disk
+  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1).replace(".", ",")} GB` : `${Math.round(b / 1e6)} MB`);
+  const lagring = async (fresh) => {
+    const [sys, st] = await Promise.all([api("system"), api(`storage${fresh ? "?fresh=1" : ""}`)]);
+    const box = $("#lagring");
+    if (!box) return;
+    const m = sys.machine;
+    const films = (n) => `${n} ${n === 1 ? "film" : "filmer"}`;
+    const toShare = st.own > 0 || st.previewOwn;
+    const row = (name, value, text, btn = "") => `<tr><th>${name}</th><td><b>${value}</b>${text ? `<div class="small muted">${text}</div>` : ""}</td><td>${btn}</td></tr>`;
+    box.innerHTML = `<h2>Minne och lagring</h2>
+      <p class="small"><b>Datorn:</b> ${esc(m.chip)} · ${m.ramGb} GB minne · ${m.cores} kärnor${m.fastCores < m.cores ? `, varav ${m.fastCores} snabba` : ""}. En film ritas med ${sys.plan.concurrency} bilder åt gången${sys.plan.lowMemory ? ", i sparläge" : ""}, och bara en film i taget.</p>
+      ${sys.plan.notes.map((n) => `<p class="warn small">${esc(n)}</p>`).join("")}
+      <table class="lagring">
+        ${row("Filmer", gb(st.filmBytes), `${films(st.films.length)}: manus, röst, bilder och färdiga filer.`)}
+        ${row("Verktyg", toShare ? gb(st.ownBytes) : gb(st.storeBytes),
+          toShare ? `${[st.own && films(st.own), st.previewOwn && "appens provfilm"].filter(Boolean).join(" och ")} har en egen kopia av samma verktyg${st.shared ? `, ${films(st.shared)} delar redan` : ""}. Delade verktyg lagras en gång på disken i stället för en gång per film.${st.canShare ? "" : " Det går bara på en Mac."}`
+            : st.shared ? `Lagras en gång och delas av ${films(st.shared)}.` : "Inga filmer än.",
+          toShare && st.canShare && !st.running ? `<button data-share>Dela verktygen</button>` : "")}
+        ${st.workBytes ? row("Arbetsfiler", gb(st.workBytes), `Stillbilder och mellanlagrade filer i ${films(st.workFilms)} som är klara. De görs om gratis om de behövs igen.`, `<button data-clean>Rensa</button>`) : ""}
+        ${row("Miniatyrer", gb(st.thumbBytes), "Små kopior av bilderna, så att listorna drar lite minne. De görs om när de behövs.")}
+        ${st.freeGb != null ? row("Ledigt på disken", `${String(st.freeGb).replace(".", ",")} GB`, "") : ""}
+      </table>
+      <div id="sharejob" ${st.running ? "" : "hidden"}><div class="bar" style="margin-top:12px"><i style="width:0"></i></div><p class="small muted" id="sharetext">Delar verktygen …</p><details class="small"><summary class="muted">Visa vad som händer</summary><div id="sharelog" style="margin-top:6px"></div></details></div>`;
+    const follow = (job) => {
+      const el = $("#sharejob");
+      el.hidden = false;
+      box.querySelector("[data-share]")?.remove();
+      watchJob(job.id, $("#sharelog"), (status) => (toast(status === "done" ? "Verktygen är delade. macOS kan behöva upp till ett dygn innan det lediga utrymmet syns." : "Avbrutet"), lagring(true).catch(() => {})), (ev) => ev.kind === "step" && $("#sharetext") && ($("#sharetext").textContent = `${ev.line.replace(/^▸ /, "")} …`), (pr) => {
+        if (pr?.total && el.querySelector("i")) el.querySelector("i").style.width = `${Math.round((pr.done / pr.total) * 100)}%`;
+        // the film it is on now: the newest step line in the log (the first one came before the page listened)
+        const last = [...document.querySelectorAll("#sharelog .step")].pop();
+        if (last && $("#sharetext")) $("#sharetext").textContent = `${last.textContent.replace(/^▸ /, "")} …`;
+      });
+    };
+    if (st.running) follow(st.running);
+    box.querySelector("[data-share]")?.addEventListener("click", async () => {
+      if (!(await ask({ title: "Dela verktygen mellan filmerna?", text: `${st.own ? films(st.own) : "Provfilmen"} får samma verktyg som i dag, men lagrade en gång. Det frigör ungefär ${gb(Math.max(0, st.ownBytes - (st.storeBytes || 45e7)))}. Varje film kontrolleras efteråt, och en film som inte går igenom behåller sina egna. Tar någon minut. Gör inga filmer under tiden.`, ok: "Dela verktygen" }))) return;
+      try {
+        follow((await api("storage/share", { body: {} })).job);
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    box.querySelector("[data-clean]")?.addEventListener("click", async () => {
+      if (!(await ask({ title: "Rensa arbetsfilerna?", text: `Stillbilder från granskningen och mellanlagrade filer tas bort i ${films(st.workFilms)} som är klara (${gb(st.workBytes)}). Manus, röst, bilder och färdiga filmer rörs inte.`, ok: "Rensa" }))) return;
+      try {
+        const r = await api("storage/clean", { body: {} });
+        toast(`${gb(r.bytes)} borttaget`);
+        lagring(true).catch(() => {});
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+  };
+  lagring().catch((e) => ($("#lagring") && ($("#lagring").innerHTML = `<h2>Minne och lagring</h2><p class="small bad">${esc(e.message)}</p>`)));
   // deleted films and profiles: put back, or remove for good
   const trash = async () => {
     const { items, bytes } = await api("trash");

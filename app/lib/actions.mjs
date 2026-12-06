@@ -6,7 +6,8 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import net from "node:net";
 import path from "node:path";
 import { SKILL_DIR, toolEnv } from "./config.mjs";
-import { runningJob, setProgress, startJob } from "./jobs.mjs";
+import { lockJob, runningJob, setProgress, startJob, unlockJob } from "./jobs.mjs";
+import { renderEnv, renderFlags, renderPlan } from "./system.mjs";
 import { toTrash } from "./trash.mjs";
 import { designLinks, logLine, profileDir, projectDir, saveApp, summary, writeBrief } from "./projects.mjs";
 import { claudeStep } from "./claude.mjs";
@@ -93,6 +94,27 @@ function narrateParse() {
   };
 }
 
+// One film is rendered at a time on the whole machine: two at once take twice the memory and each
+// gets slower. The job holds this key next to its film's own.
+const HEAVY = "_rendering";
+function heavy(id, start) {
+  const other = runningJob(HEAVY);
+  if (other) {
+    let name = other.project;
+    try {
+      name = summary(other.project).title;
+    } catch {
+      /* not a film */
+    }
+    throw Object.assign(new Error(`«${other.title}» görs just nu i filmen «${name}». Vänta tills den är klar: två på en gång blir långsammare för båda och kan fylla minnet.`), { status: 409 });
+  }
+  // a Remotion Studio left open in another film holds memory the render needs
+  for (const k of [...studios.keys()]) if (k !== id) stopStudio(k);
+  const job = start(() => unlockJob(HEAVY));
+  lockJob(HEAVY, job);
+  return job;
+}
+
 function comps(dir) {
   const tl = JSON.parse(readFileSync(path.join(dir, "video/src/timeline/master.json"), "utf8"));
   return tl.scenes.map((s) => `${s.id}-${s.name}`);
@@ -103,6 +125,8 @@ export function runAction(id, action, args = {}) {
   // nothing is written or logged while another job runs in the film (it would be refused anyway)
   const busy = runningJob(id);
   if (busy) throw Object.assign(new Error(`"${busy.title}" körs redan i det här projektet`), { status: 409 });
+  // the films' tools are being swapped (Inställningar → Minne och lagring): nothing may use them meanwhile
+  if (runningJob("_lagring")) throw Object.assign(new Error("Verktygen delas just nu mellan filmerna. Vänta någon minut och försök igen."), { status: 409 });
   const film = JSON.parse(readFileSync(path.join(dir, "film.json"), "utf8"));
   const main = (film.formats || ["16:9"])[0];
   const est = args.estimate ? ` (uppskattat: ${String(args.estimate).slice(0, 200)})` : "";
@@ -135,9 +159,10 @@ export function runAction(id, action, args = {}) {
       const version = (f) => Number(readFileSync(f, "utf8").match(/RENDER_SH=(\d+)/)?.[1] || 0);
       const current = path.join(SKILL_DIR, "template/tools/render.sh");
       if (existsSync(rs) && version(rs) < version(current)) copyFileSync(current, rs);
-      return startJob(id, args.format ? `Färdig film ${args.format}` : "Färdiga filmer", [
-        { label: "render.sh", cmd: "bash", args: ["tools/render.sh", ...fmts], cwd: dir, parse: renderParse(fmts.length || (film.formats || ["16:9"]).length) },
-      ], { onDone: (j) => j.status === "done" && logLine(id, `renderad i appen: ${fmts.join(", ") || (film.formats || ["16:9"]).join(", ")}`) });
+      const plan = renderPlan();
+      return heavy(id, (release) => startJob(id, args.format ? `Färdig film ${args.format}` : "Färdiga filmer", [
+        { label: "render.sh", cmd: "bash", args: ["tools/render.sh", ...fmts], cwd: dir, env: renderEnv(plan), parse: renderParse(fmts.length || (film.formats || ["16:9"]).length) },
+      ], { onDone: (j) => (release(), j.status === "done" && logLine(id, `renderad i appen: ${fmts.join(", ") || (film.formats || ["16:9"]).join(", ")}`)) }));
     }
 
     case "narrate-dry":
@@ -233,13 +258,13 @@ export function runAction(id, action, args = {}) {
       // a quick look at the whole film: the main format at half size, no loudness pass (free, a minute or two)
       const out = path.join(dir, "out", "preview");
       const browser = process.env.BROWSER_EXECUTABLE || loadConfig().browserExecutable;
-      return startJob(id, "Snabbversion", [build(dir), {
+      return heavy(id, (release) => startJob(id, "Snabbversion", [build(dir), {
         label: "Snabbversion",
         cmd: "npx",
-        args: ["remotion", "render", "src/index.ts", "Film", path.join(out, "preview.mp4"), "--scale=0.5", "--crf=26", "--concurrency=4", "--gl=angle", ...(browser ? [`--browser-executable=${browser}`] : [])],
+        args: ["remotion", "render", "src/index.ts", "Film", path.join(out, "preview.mp4"), "--scale=0.5", "--crf=26", ...renderFlags(), "--gl=angle", ...(browser ? [`--browser-executable=${browser}`] : [])],
         cwd: path.join(dir, "video"),
         parse: renderParse(1),
-      }]);
+      }], { onDone: release }));
     }
 
     case "claude":
@@ -264,6 +289,7 @@ export function createProject(b) {
   if (!slug) throw Object.assign(new Error("ange en titel"), { status: 400 });
   const dir = path.join(root, slug);
   if (existsSync(dir)) throw Object.assign(new Error(`det finns redan ett projekt som heter ${slug}`), { status: 409 });
+  if (runningJob("_lagring")) throw Object.assign(new Error("Verktygen delas just nu mellan filmerna. Vänta någon minut och försök igen."), { status: 409 });
   const formats = (b.formats || []).filter((f) => ["16:9", "1:1", "9:16"].includes(f));
   // design systems for this film only, on top of the client's (checked before anything is made)
   const designSystems = designLinks(b.designSystems);
@@ -272,7 +298,7 @@ export function createProject(b) {
   // the background loop: a key from the profile, or "none"; empty = the profile's own default
   if (typeof b.music === "string" && /^(none|bed[A-Za-z0-9._-]*)$/.test(b.music)) args.push("--music", b.music);
   const steps = [
-    { label: "Nytt projekt från mallen", cmd: "bash", args, cwd: SKILL_DIR, parse: (l) => (/npm notice/.test(l) ? null : l) },
+    { label: "Nytt projekt från mallen", cmd: "bash", args, cwd: SKILL_DIR, parse: (l) => (/npm notice/.test(l) ? null : l.replace(/^tools: /, "verktyg: ")) },
     {
       label: "Brief",
       cmd: "true",

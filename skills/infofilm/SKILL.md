@@ -43,9 +43,9 @@ Work through these phases in order. The ⛔ steps are gates: stop and get the us
   ```
   <skill>/scripts/new_film.sh <dir> --profile critero --mode klipp --format 16:9,1:1 --slug my-clip --title "My Clip"
   ```
-  Add `--design-system <url>` (repeatable) for a design system that belongs to this film only. This copies the template, puts the profile in (`brand/`, `art/style.json`, `voice/`, `music/`), installs Remotion, synthesises the sound effects, builds a first timeline and typechecks. Language and locale come from the profile; override them with `--lang`/`--locale`. To switch an existing project to another profile, run `scripts/apply_profile.py <profile-dir> <project-dir>`.
+  Add `--design-system <url>` (repeatable) for a design system that belongs to this film only. This copies the template, puts the profile in (`brand/`, `art/style.json`, `voice/`, `music/`), gives it the video toolchain (on a Mac an APFS clone of the shared copy in `~/.infofilm/verktyg`, see `scripts/share_tools.sh`: seconds instead of an install, and no 700 MB per film; elsewhere an install), synthesises the sound effects, builds a first timeline and typechecks. Language and locale come from the profile; override them with `--lang`/`--locale`. To switch an existing project to another profile, run `scripts/apply_profile.py <profile-dir> <project-dir>`.
 - Keep decisions in `notes/log.md`, with dates and who decided.
-- Renders need room. Check `df -h`, and point `OUTDIR` at a big disk when the system disk is under about 20 GB free.
+- Renders need room. Check `df -h`, and point `OUTDIR` at a big disk when the system disk is under about 20 GB free. `tools/render.sh` picks how many frames it draws at once from the machine's memory (`CONCURRENCY` overrides it). Render one film at a time.
 
 ### 1 · Research → `notes/research.md`
 - **A source that is a PDF** (a report, a press release) cannot be read with WebFetch. Run `python3 <skill>/scripts/fetch_source.py <url> <film-dir>`: it saves the file in `notes/kallor/` with the text, one section per page, next to it. A claim whose source could not be read is not verified: say so in `research.md` and leave it out of the script unless the user decides otherwise.

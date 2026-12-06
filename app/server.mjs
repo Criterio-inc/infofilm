@@ -15,6 +15,8 @@ import { detail, listProfiles, listProjects, profileDiff, projectDir, saveApp } 
 import { pruneThumbs, thumb } from "./lib/thumbs.mjs";
 import { createProfile, examplesFromFilm, gallery, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
 import { startJob } from "./lib/jobs.mjs";
+import { cleanWork, shareTools, storage } from "./lib/storage.mjs";
+import { machine, renderPlan } from "./lib/system.mjs";
 
 const PORT = Number(process.env.INFOFILM_PORT || loadConfig().port || 4747);
 const PUBLIC = path.join(APP_DIR, "public");
@@ -183,11 +185,16 @@ async function api(req, res, url) {
   if (m === "POST" && parts[0] === "trash" && parts[1] === "restore") return json(res, 200, restore((await body(req)).entry));
   if (m === "POST" && parts[0] === "trash" && parts[1] === "empty") return json(res, 200, { removed: emptyTrash((await body(req)).entry) });
   if (m === "GET" && parts[0] === "credits") return json(res, 200, await getCredits());
+  // the machine (memory, how a film is rendered on it) and what Infofilm keeps on the disk
+  if (m === "GET" && parts[0] === "system") return json(res, 200, { machine: machine(), plan: renderPlan() });
+  if (m === "GET" && parts[0] === "storage") return json(res, 200, await storage(url.searchParams.has("fresh")));
+  if (m === "POST" && parts[0] === "storage" && parts[1] === "share") return json(res, 202, { job: jobSummary(shareTools()) });
+  if (m === "POST" && parts[0] === "storage" && parts[1] === "clean") return json(res, 200, await cleanWork());
   if (parts[0] === "projects" && parts[1]) {
     const id = parts[1];
     if (m === "GET" && !parts[2]) {
       const d = detail(id);
-      return json(res, 200, { ...d, documents: documents(d.dir, d.approved), jobs: projectJobs(id), running: runningJob(id) ? jobSummary(runningJob(id)) : null, studio: studioPort(id) });
+      return json(res, 200, { ...d, documents: documents(d.dir, d.approved), jobs: projectJobs(id), running: runningJob(id) ? jobSummary(runningJob(id)) : null, studio: studioPort(id), renderNotes: renderPlan().notes });
     }
     if (m === "POST" && parts[2] === "action") {
       const b = await body(req);
