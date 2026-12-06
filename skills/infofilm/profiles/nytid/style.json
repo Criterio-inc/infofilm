@@ -1,0 +1,15 @@
+{
+  "_doc": "The look of every illustration. gen.py builds each prompt as: lead (character | style_only, only when 'reference' is set) + shot prompt + ink + kinds[kind] + never.",
+  "model": "google/gemini-3-pro-image",
+  "reference": null,
+  "character": "Use the character in the attached image as the character reference: keep exactly the same character, face, hair, clothes, proportions and painting style, instantly recognisable; never redesign them. Use only the character from the reference, not its layout or its text. ",
+  "style_only": "Match the painting style of the attached image exactly: the same brushwork, palette, texture and shading. Take only the style from it: not its character or its layout. ",
+  "ink": "A Swedish public-information and travel poster from around 1950, painted in gouache with airbrushed gradients and printed as a stone lithograph: streamlined aeroplanes, trains, buses, ships and functionalist buildings rendered with smooth airbrushed volumes and crisp edges, sweeping diagonal speed lines and fanning sun rays, dramatic low or high viewpoints, small silhouetted crowds waving. A restrained palette of sky teal, butter yellow, slate blue, warm earth brown and cream, with a single touch of signal red. Soft lithographic grain and slightly faded ink. Confident, modern and forward-looking: a new era of progress and possibility.",
+  "kinds": {
+    "film": "A wide full-bleed illustration that fills the entire image edge to edge: no border, no frame, no rounded corners, no vignette, no paper edge. Keep faces and key objects inside the central part of the frame with breathing room on all sides.",
+    "sheet": "Laid out as a clean character model sheet on a plain paper background.",
+    "scene": "A full-bleed illustration that fills the entire image edge to edge: no border, no frame.",
+    "ref": "A single full-body character portrait, front three-quarter view, standing, on a plain paper background."
+  },
+  "never": "No text, no letters, no numbers, no words, no headlines, no logos, no coats of arms, no flags with symbols, no watermark, no real people, no photographic detail, no modern cars or modern technology, no glossy 3D rendering."
+}

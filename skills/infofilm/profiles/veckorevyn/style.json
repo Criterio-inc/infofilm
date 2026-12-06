@@ -1,0 +1,15 @@
+{
+  "_doc": "The look of every illustration. gen.py builds each prompt as: lead (character | style_only, only when 'reference' is set) + shot prompt + ink + kinds[kind] + never.",
+  "model": "google/gemini-3-pro-image",
+  "reference": null,
+  "character": "Use the character in the attached image as the character reference: keep exactly the same character, face, hair, clothes, proportions and painting style, instantly recognisable; never redesign them. Use only the character from the reference, not its layout or its text. ",
+  "style_only": "Match the painting style of the attached image exactly: the same brushwork, palette, texture and shading. Take only the style from it: not its character or its layout. ",
+  "ink": "A painted Swedish weekly-magazine advertisement illustration from around 1955, gouache and oil on board, reproduced in four-colour letterpress: glamorous, beaming people painted in a realistic commercial-art style with rosy cheeks, glossy hair, bright white teeth and soft painterly highlights, often combined with a black-and-white halftone photo-style portrait cut out against a flat colour field. Bold saturated tomato red, cadmium yellow, grass green and salmon pink on cream, big flat triangles and sunburst rays radiating from the subject, objects shown as gleaming product still lifes. Visible halftone dots, slight colour misregistration and aged magazine paper. Optimistic, wholesome and a little over-the-top, the Swedish post-war consumer dream.",
+  "kinds": {
+    "film": "A wide full-bleed illustration that fills the entire image edge to edge: no border, no frame, no rounded corners, no vignette, no paper edge. Keep faces and key objects inside the central part of the frame with breathing room on all sides.",
+    "sheet": "Laid out as a clean character model sheet on a plain paper background.",
+    "scene": "A full-bleed illustration that fills the entire image edge to edge: no border, no frame.",
+    "ref": "A single full-body character portrait, front three-quarter view, standing, on a plain paper background."
+  },
+  "never": "No text, no letters, no numbers, no words, no headlines, no brand names or logos on any object, packaging or sign, no watermark, no real people, no recognisable celebrities, no cigarettes, no alcohol, no modern clothing or modern technology."
+}

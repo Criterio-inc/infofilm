@@ -1,0 +1,15 @@
+{
+  "_doc": "The look of every illustration. gen.py builds each prompt as: lead (character | style_only, only when 'reference' is set) + shot prompt + ink + kinds[kind] + never.",
+  "model": "google/gemini-3-pro-image",
+  "reference": null,
+  "character": "Use the character in the attached image as the character reference: keep exactly the same character, face, hair, clothes, proportions and painting style, instantly recognisable; never redesign them. Use only the character from the reference, not its layout or its text. ",
+  "style_only": "Match the painting style of the attached image exactly: the same brushwork, palette, texture and shading. Take only the style from it: not its character or its layout. ",
+  "ink": "A richly detailed steampunk illustration: a Victorian engineering engraving brought to life with oil-paint colour. Massive machinery of polished brass, burnished copper and green verdigris, riveted iron plates, mahogany and cracked leather; gears, cogs, flywheels, pressure gauges with needles, valves, pistons and pipes venting soft white steam; airships, clockwork automatons, gaslamps and glowing amber furnaces. Warm gaslight against deep umber shadows, fine engraved cross-hatching in the dark areas, sepia parchment tones in the light. People in Victorian dress with goggles, leather aprons, waistcoats, bowler and top hats. Inventive, grand and full of wonder, the industrial revolution as a fantasy of craftsmanship.",
+  "kinds": {
+    "film": "A wide full-bleed illustration that fills the entire image edge to edge: no border, no frame, no rounded corners, no vignette, no paper edge. Keep faces and key objects inside the central part of the frame with breathing room on all sides.",
+    "sheet": "Laid out as a clean character model sheet on a plain paper background.",
+    "scene": "A full-bleed illustration that fills the entire image edge to edge: no border, no frame.",
+    "ref": "A single full-body character portrait, front three-quarter view, standing, on a plain paper background."
+  },
+  "never": "No text, no letters, no numbers on gauges or dials, no words, no labels, no logos, no watermark, no real people, no modern electronics, no screens, no plastic, no LEDs, no guns or weapons, no skulls, no post-apocalyptic ruin."
+}
