@@ -8,6 +8,7 @@
 # REMOTION_GL (default angle) draws with the graphics card: about a quarter faster than Chrome's
 # software renderer on an M4, same picture. REMOTION_GL=swangle falls back to software.
 # BROWSER_EXECUTABLE uses an installed Chrome instead of Remotion's download.
+# RENDER_SH=3 (the Infofilm app replaces a film's older copy of this file with the skill's current one)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -37,7 +38,7 @@ cd video
 npx tsc --noEmit -p .
 npx remotion render src/index.ts Film "$RAW" \
   --codec=h264 --crf=19 --pixel-format=yuv420p --audio-codec=aac --audio-bitrate=320k \
-  --concurrency="${CONCURRENCY:-4}" --gl="${REMOTION_GL:-angle}" --log=error ${BROWSER[@]+"${BROWSER[@]}"}  # bash 3.2 (macOS) and set -u: an empty array needs this form
+  --concurrency="${CONCURRENCY:-4}" --gl="${REMOTION_GL:-angle}" ${BROWSER[@]+"${BROWSER[@]}"}  # bash 3.2 (macOS) and set -u: an empty array needs this form
 cd "$ROOT"
 
 # YouTube target: -14 LUFS integrated, -1 dBTP. Two-pass loudnorm, the video stream is copied.

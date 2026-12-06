@@ -129,27 +129,52 @@ function checksBanner() {
   return `<div class="panel banner small"><b>${missing.length} sak${missing.length > 1 ? "er" : ""} saknas</b> för att allt ska fungera: ${missing.map((c) => esc(c.label)).join(", ")}. <a href="#/settings">Se Inställningar</a></div>`;
 }
 
+// how far a running job has come, in words: "43 %, ungefär 9 min kvar"
+const etaText = (sec) => (sec == null ? "" : sec < 50 ? "under en minut kvar" : sec < 3600 ? `ungefär ${Math.round(sec / 60)} min kvar` : `ungefär ${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min kvar`);
+const pct = (pr) => (pr?.total ? Math.min(100, Math.round((100 * pr.done) / pr.total)) : null);
+const progressText = (pr) => (pr ? [pr.label, pct(pr) != null && pr.done < pr.total ? `${pct(pr)} %` : "", pr.done < pr.total ? etaText(pr.eta) : ""].filter(Boolean).join(" · ") : "");
+
 async function projectsPage() {
-  const list = await api("projects");
+  const all = await api("projects");
+  const pref = JSON.parse(localStorage.getItem("infofilm.list") || "{}");
+  const sort = ["changed", "profile", "title"].includes(pref.sort) ? pref.sort : "changed";
+  const names = [...new Map(all.map((p) => [p.profile, p.profileName])).entries()].sort((a, b) => a[1].localeCompare(b[1], "sv"));
+  const only = names.some(([id]) => id === pref.only) ? pref.only : "";
+  const list = all.filter((p) => !only || p.profile === only).sort((a, b) =>
+    sort === "title" ? a.title.localeCompare(b.title, "sv") : sort === "profile" ? a.profileName.localeCompare(b.profileName, "sv") || b.modified - a.modified : b.modified - a.modified);
   const steps = (p) => `<div class="steps" title="${p.steps.list.map((s) => s.label).join(" · ")}">${p.steps.list.map((s) => `<span class="${s.done ? "on" : ""}"></span>`).join("")}</div>`;
+  const card = (p) => `
+        <a class="panel card" href="#/p/${encodeURIComponent(p.id)}">
+          <div class="thumb" style="${p.thumb ? `background-image:linear-gradient(transparent 50%,rgba(0,0,0,.55)),url('/thumb/f/${encodeURIComponent(p.id)}/${p.thumb.split("/").map(encodeURIComponent).join("/")}?w=480')` : `background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})`}">${esc(p.title)}</div>
+          <div class="body">
+            <div class="small muted">${esc(p.profileName)} · ${modeName(p.mode)} · ${esc(p.formats.join(" + "))}</div>
+            <div style="margin-top:6px">${p.running
+              ? `<span class="badge run">${esc(p.running.title)}${pct(p.running.progress) != null ? ` ${pct(p.running.progress)} %` : " …"}</span>`
+              : `<span class="badge ${p.stage.key === "done" ? "done" : "next"}">${p.stage.key === "done" ? "Klar" : `Nästa: ${esc(p.waiting || p.stage.label)}`}</span>`}</div>
+            ${steps(p)}
+            <div class="small muted" style="margin-top:6px">${p.scenes ? `${p.scenes} scener · ${p.seconds} s · ` : ""}ändrad ${ago(p.modified)}</div>
+          </div>
+        </a>`;
+  // sorted by profile, the films stand under their profile's name
+  const groups = sort === "profile" ? names.filter(([id]) => list.some((p) => p.profile === id)).map(([id, name]) => `<h2 style="margin:18px 0 10px">${esc(name)}</h2><div class="grid">${list.filter((p) => p.profile === id).map(card).join("")}</div>`).join("") : `<div class="grid">${list.map(card).join("")}</div>`;
   app.innerHTML = `
     <div class="stack">
-      <div class="spread"><div><h1>Filmer</h1><p class="muted">${esc(state.config.filmsPath)}</p></div><a class="btn" href="#/new" style="background:var(--primary);color:#fff;border-color:var(--primary)">+ Ny film</a></div>
+      <div class="spread"><div><h1>Filmer</h1><p class="muted">${esc(state.config.filmsPath)}</p></div><a class="btn primary" href="#/new">+ Ny film</a></div>
       ${checksBanner()}
-      ${list.length ? `<div class="grid">${list.map((p) => `
-        <a class="panel card" href="#/p/${encodeURIComponent(p.id)}">
-          <div class="thumb" style="${p.thumb ? `background-image:linear-gradient(transparent 50%,rgba(0,0,0,.55)),url('${fileUrl(p.id, p.thumb)}')` : `background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})`}">${esc(p.title)}</div>
-          <div class="body">
-            <div class="spread"><span class="small muted">${esc(p.profileName)} · ${modeName(p.mode)} · ${esc(p.formats.join(" + "))}</span>
-            ${p.running ? `<span class="badge run">${esc(p.running.title)} …</span>` : `<span class="badge ${p.stage.key === "done" ? "done" : "next"}">${p.stage.key === "done" ? "Klar" : "Nästa: " + esc(p.stage.label)}</span>`}</div>
-            ${steps(p)}
-            <div class="small muted" style="margin-top:6px">${p.scenes ? `${p.scenes} scener · ${p.seconds} s` : ""} · ändrad ${ago(p.modified)}</div>
-          </div>
-        </a>`).join("")}</div>`
-      : `<div class="panel" style="text-align:center;padding:48px"><h2>Inga filmer än</h2><p class="muted">Välj en profil, ett ämne och ett format, så tar Claude det därifrån.</p><a class="btn" href="#/new">+ Skapa din första film</a></div>`}
+      ${all.length > 1 ? `<div class="row small listbar"><label>Visa</label><select id="fonly"><option value="">Alla profiler (${all.length})</option>${names.map(([id, name]) => `<option value="${esc(id)}" ${id === only ? "selected" : ""}>${esc(name)} (${all.filter((p) => p.profile === id).length})</option>`).join("")}</select>
+        <label>Sortera efter</label><select id="fsort">${[["changed", "Senast ändrad"], ["profile", "Profil"], ["title", "Titel"]].map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
+      ${all.length ? groups
+      : `<div class="panel" style="text-align:center;padding:48px"><h2>Inga filmer än</h2><p class="muted">Välj en profil, ett ämne och ett format, så tar Claude det därifrån.</p><a class="btn primary" href="#/new">+ Skapa din första film</a></div>`}
     </div>`;
+  const save = (patch) => {
+    localStorage.setItem("infofilm.list", JSON.stringify({ sort, only, ...patch }));
+    projectsPage();
+  };
+  $("#fonly")?.addEventListener("change", (e) => save({ only: e.target.value }));
+  $("#fsort")?.addEventListener("change", (e) => save({ sort: e.target.value }));
   clearInterval(refreshTimer);
-  if (list.some((p) => p.running)) refreshTimer = setInterval(() => (location.hash.slice(1) === "/" || !location.hash ? projectsPage() : null), 5000);
+  // while something runs the list follows it, but not while the user has a menu open
+  if (all.some((p) => p.running)) refreshTimer = setInterval(() => ((location.hash.slice(1) === "/" || !location.hash) && !app.querySelector("select:focus") ? projectsPage() : null), 5000);
 }
 
 // ── new film: a guide in six steps, one choice at a time ──
@@ -761,12 +786,23 @@ async function projectPage(id) {
       : p.preview ? `Filmen har ändrats sedan snabbversionen gjordes ${when(p.preview.mtime)}. Gör en ny snabbversion, titta på den och tryck på Ser bra ut.`
       : "Det finns ingen snabbversion än. Gör en, titta på den och tryck på Ser bra ut.",
   };
-  const wait = before.length && view !== cur
-    ? `<p class="warn small"><b>${esc(STEP_NAMES[cur])} är inte klart.</b> ${esc(lacking[cur] || "")} ${cur === "review" && watch && p.scenesBuilt ? `<button class="small" data-approve="review" ${busy ? "disabled" : ""}>Ser bra ut</button> ` : ""}<button class="link small" data-view="${cur}">Till ${esc(STEP_NAMES[cur])}</button></p>`
-    : "";
+  lacking.deliver = "De färdiga filmerna är inte gjorda sedan den senaste ändringen.";
+  // the step in view is not the one the film waits for: say what is next, with a way there
+  const allDone = p.steps.current === "done";
+  const nextline = view === cur ? ""
+    : allDone ? `<div class="panel nextline done"><span><b>Filmen är klar.</b> De färdiga filerna ligger under Leverera.</span><button data-view="deliver">Till de färdiga filerna →</button></div>`
+    : `<div class="panel nextline"><span><b>Nästa steg: ${esc(STEP_NAMES[cur])}.</b> ${esc(lacking[cur] || "")}</span><span class="row">${cur === "review" && watch && p.scenesBuilt ? `<button data-approve="review" ${busy ? "disabled" : ""}>Ser bra ut</button>` : ""}<button class="primary" data-view="${cur}">Till ${esc(STEP_NAMES[cur])} →</button></span></div>`;
+  const wait = before.length && view !== cur ? `<p class="warn small">Det här steget väntar på att ${esc(STEP_NAMES[cur])} blir klart.</p>` : "";
+  // Claude's latest answer shows on the step it was asked on (an older answer without a step shows everywhere)
+  const ansStep = p.claudeLast?.step || (p.claudeLast?.title ? stepOf(p.claudeLast.title) : null);
+  const answer = !p.claudeLast?.result ? ""
+    : !ansStep || ansStep === view ? `<details ${p.claudeLast.at > Date.now() - 3600e3 ? "open" : ""} style="margin-top:12px"><summary>Claudes senaste svar <span class="muted small">${ago(p.claudeLast.at)}</span></summary><div class="answer">${md(p.claudeLast.result)}</div></details>`
+    : `<p class="small muted" style="margin:12px 0 0">Claudes senaste svar gällde ${esc(STEP_NAMES[ansStep])}. <button type="button" class="link small" data-view="${ansStep}">Visa det</button></p>`;
 
   const status = busy
-    ? `<div class="working"><div class="row"><span class="spinner"></span><b>${esc(p.running.title)}</b><span class="muted small" id="lastline"></span></div><details style="margin-top:6px"><summary class="small">Visa vad som händer</summary><div id="console" class="console" style="margin-top:6px"></div></details></div>`
+    ? `<div class="working"><div class="row"><span class="spinner"></span><b>${esc(p.running.title)}</b><span class="muted small" id="lastline"></span></div>
+        <div id="prog" ${p.running.progress ? "" : "hidden"}><div class="bar"><i style="width:${pct(p.running.progress) ?? 0}%"></i></div><div class="small" id="progtext">${esc(progressText(p.running.progress))}</div></div>
+        <details style="margin-top:6px"><summary class="small">Visa vad som händer</summary><div id="console" class="console" style="margin-top:6px"></div></details></div>`
     : failed
       ? `<div class="problem"><b>${esc(failed.title)} gick inte.</b> <span id="why">…</span><div class="row" style="margin-top:8px"><button data-fix="${failed.id}">Låt Claude titta på felet</button><button class="link small" data-job="${failed.id}">Visa detaljer</button></div><div id="faillog"></div></div>`
       : "";
@@ -777,6 +813,7 @@ async function projectPage(id) {
         <div><h1>${esc(p.title)}</h1><div class="muted">${swatch(p.palette)} ${esc(p.profileName)} · ${modeName(p.mode)}${p.film?.mood ? ` · ${esc(moodLabel(p.film.mood))}` : ""} · ${esc(p.formats.join(" och "))}${p.scenes.length ? ` · ${p.scenes.length} scener · ${p.seconds} s` : ""}</div></div>
         <div class="row">${watch ? `<button data-play>▶ Spela ${watch.kind === "film" ? "filmen" : "snabbversionen"}</button>` : ""}<button class="link danger small" data-delete-film ${busy ? "disabled" : ""}>Radera filmen</button></div>
       </div>
+      ${nextline}
       ${p.profileNewer ? `<div class="panel banner small row" style="justify-content:space-between"><span>${esc(p.profileName)}s profil har ändrats sedan den lades in i filmen.</span><button data-profile-update ${busy ? "disabled" : ""}>Visa ändringarna</button></div>` : ""}
       <div class="stepbar">${p.steps.list.map((s, i) => `<button data-view="${s.key}" class="${s.done ? "done" : ""} ${s.key === view ? "on" : ""} ${s.key === cur && !s.done ? "next" : ""}"><span class="n">${s.done ? "✓" : i + 1}</span>${esc(s.label)}</button>`).join("")}</div>
       <div class="panel stepcard">
@@ -795,7 +832,7 @@ async function projectPage(id) {
         ${CHIPS[view].length ? `<div class="chips">${(docPending ? ["Färre scener", "Ett annat budskap", "Ta med mer ur dokumentet"] : CHIPS[view]).map((c) => `<button class="chip" data-chip="${esc(c)}" ${busy ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>` : ""}
         <form id="ask"><textarea name="prompt" rows="2" placeholder="Skriv med egna ord, till exempel ”Byt rubriken i scen 2 till Så fördelas pengarna”" ${busy ? "disabled" : ""}></textarea>
           <div class="row" style="margin-top:8px"><button class="primary" ${busy ? "disabled" : ""}>Be Claude</button>${p.claudeSession ? `<button type="button" class="link small" data-reset>Börja ett nytt samtal</button>` : ""}</div></form>
-        ${p.claudeLast?.result ? `<details ${p.claudeLast.at > Date.now() - 3600e3 ? "open" : ""} style="margin-top:12px"><summary>Claudes senaste svar <span class="muted small">${ago(p.claudeLast.at)}</span></summary><div class="answer">${md(p.claudeLast.result)}</div></details>` : ""}
+        ${answer}
       </div>
       <details class="panel tech">
         <summary>Tekniska detaljer</summary>
@@ -823,6 +860,7 @@ async function projectPage(id) {
     act("claude", {
       prompt: docPending ? `Ändra förslaget i notes/dokument.md efter det här (skriv inget manus ännu, och behåll rubrikerna): ${prompt}` : prompt,
       title: title || `Claude: ${prompt.slice(0, 40)}${prompt.length > 40 ? "…" : ""}`,
+      step: view,
     });
 
   app.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
@@ -1044,12 +1082,21 @@ async function projectPage(id) {
   if (busy)
     watchJob(p.running.id, $("#console"), () => reload(), (l) => {
       const el = $("#lastline");
-      if (el && l.line && !l.line.startsWith("▸")) el.textContent = l.line.replace(/^💬 /, "").slice(0, 120);
+      if (el && l.line && !l.line.startsWith("▸") && $("#prog")?.hidden !== false) el.textContent = l.line.replace(/^💬 /, "").slice(0, 120);
+    }, (pr) => {
+      const box = $("#prog");
+      if (!box) return;
+      box.hidden = !pr;
+      if (!pr) return;
+      box.querySelector("i").style.width = `${pct(pr) ?? 0}%`;
+      box.classList.toggle("unknown", pct(pr) == null);
+      $("#progtext").textContent = progressText(pr);
+      if ($("#lastline")) $("#lastline").textContent = "";
     });
 }
 
 /** Follow a job's log in a console element; done(status) when it ends. */
-function watchJob(jobId, el, done, onLine) {
+function watchJob(jobId, el, done, onLine, onProgress) {
   closeStream();
   el.classList.add("console");
   el.innerHTML = "";
@@ -1064,7 +1111,11 @@ function watchJob(jobId, el, done, onLine) {
   stream = new EventSource(`/api/jobs/${jobId}/stream`);
   stream.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "hello") ev.lines.forEach(add);
+    if (ev.type === "hello") {
+      ev.lines.forEach(add);
+      onProgress?.(ev.job?.progress || null);
+    }
+    if (ev.type === "progress") onProgress?.(ev.progress);
     if (ev.type === "line") {
       add(ev);
       onLine?.(ev);

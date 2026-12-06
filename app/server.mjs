@@ -202,7 +202,7 @@ async function api(req, res, url) {
       const docRule = documents(projectDir(id)).files.length ? { script: SCRIPT_DOC, shots: SHOTS_DOC }[b.preset] : null;
       const base = docRule ? `${p.prompt}\n\n${docRule}` : p.prompt;
       const prompt = b.extra ? `${base}\n\nDessutom: ${b.extra}` : base;
-      return json(res, 202, { job: jobSummary(runAction(id, "claude", { title: p.label, prompt })) });
+      return json(res, 202, { job: jobSummary(runAction(id, "claude", { title: p.label, prompt, step: p.step })) });
     }
     if (m === "POST" && parts[2] === "studio") {
       const b = await body(req);

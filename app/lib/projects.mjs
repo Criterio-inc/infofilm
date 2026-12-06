@@ -217,6 +217,23 @@ export function profileDiff(id) {
 
 const mtime = (f) => (existsSync(f) ? statSync(f).mtimeMs : 0);
 
+/** What the film waits for, in a few words: the film list shows it on each film. */
+function waitingFor(s, dir) {
+  const cur = s.steps.current;
+  if (cur === "done") return "Klar";
+  if (cur === "script") return s.demo || !s.scenes ? "Manuset ska skrivas" : "Läs och godkänn manuset";
+  if (cur === "voice") {
+    const v = readJson(path.join(dir, "voice/voice.json"), {});
+    return v?.voice_id && !/PUT-YOUR/.test(v.voice_id) ? "Läs in rösten" : "Välj berättarröst";
+  }
+  if (cur === "images") {
+    const n = s.illustrated - s.images;
+    return n >= s.illustrated ? "Skapa bilderna" : `${n} ${n === 1 ? "bild" : "bilder"} saknas`;
+  }
+  if (cur === "review") return !s.scenesBuilt ? "Låt Claude bygga scenerna" : !s.watch ? "Gör en snabbversion" : "Titta på filmen och godkänn";
+  return "Gör de färdiga filmerna";
+}
+
 // the profiles' names as they are now, kept for a moment (the film list asks once per film)
 let names = { at: 0, map: {} };
 const liveName = (id) => {
@@ -285,6 +302,7 @@ export function summary(id) {
       .sort((x, y) => y.mtime - x.mtime)[0] || null;
   s.steps = steps(s);
   s.stage = s.steps.current === "done" ? { key: "done", label: "Klar" } : { key: s.steps.current, label: STEP_NAMES[s.steps.current] };
+  s.waiting = waitingFor(s, dir);
   return s;
 }
 

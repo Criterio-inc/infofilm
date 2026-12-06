@@ -66,7 +66,7 @@ export function readDocuments(id, { extra = "" } = {}) {
     claudeStep(id, dir, prompt),
   ], {
     onDone: (j) => {
-      saveApp(id, { claudeSession: j.data.session || null, claudeLast: { at: Date.now(), status: j.status, cost: j.data.cost ?? null, result: j.data.result ?? null } });
+      saveApp(id, { claudeSession: j.data.session || null, claudeLast: { at: Date.now(), status: j.status, cost: j.data.cost ?? null, result: j.data.result ?? null, step: "script", title: j.title } });
       if (j.status === "done") logLine(id, "dokumentet läst i appen, förslag i notes/dokument.md");
     },
   });
