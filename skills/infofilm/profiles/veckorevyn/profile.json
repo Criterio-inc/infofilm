@@ -1,6 +1,7 @@
 {
   "_doc": "An Infofilm house style, like newsreel. See profiles/README.md and NOTES.md.",
   "name": "Veckorevyn",
+  "about": "Målad svensk veckotidningsannons från 1950-talet. Strålande människor, solfjädrar och tomatrött. Passar glada budskap, lanseringar och inbjudningar.",
   "language": "sv",
   "locale": "sv-SE",
   "formats": [

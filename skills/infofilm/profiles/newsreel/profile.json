@@ -1,6 +1,7 @@
 {
   "_doc": "A profile is the look and sound one client (or one house style) keeps across every film. See profiles/README.md.",
-  "name": "Newsreel (the original house style)",
+  "name": "Journalfilmen",
+  "about": "Journalfilm från 1957. Tecknad retrofuturism i grädde, marinblått och guld, med filmkorn och kort som delas ut på bordet. Passar ämnen som tål humor och glimt i ögat.",
   "language": "en",
   "locale": "en-US",
   "kicker": "The Journal",

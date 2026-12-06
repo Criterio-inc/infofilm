@@ -1,12 +1,13 @@
 // Client profiles in the app: read, edit, upload material, let Claude build one, render test stills.
 // Edits always go to the user's own profiles folder (~/Kundprofiler by default): a built-in profile
 // from the skill is copied there first, so the repo stays clean and `git pull` never clashes.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { claudeStep } from "./claude.mjs";
-import { HOME_DIR, SKILL_DIR, loadConfig } from "./config.mjs";
+import { HOME_DIR, SKILL_DIR, loadConfig, toolEnv } from "./config.mjs";
 import { lockJob, runningJob, startJob, unlockJob } from "./jobs.mjs";
-import { SAFE_ID, defaultLoop, designLinks, listProfiles, listProjects, musicLoops } from "./projects.mjs";
+import { SAFE_ID, defaultLoop, designLinks, filmPictures, listProfiles, listProjects, musicLoops } from "./projects.mjs";
 import { toTrash } from "./trash.mjs";
 
 const PREVIEW = path.join(HOME_DIR, "preview");
@@ -58,6 +59,60 @@ function files(dir, sub) {
     .map((f) => ({ name: f, path: `${sub}/${f}`, size: statSync(path.join(d, f)).size }));
 }
 
+const PICTURE = /\.(jpe?g|png|webp)$/i;
+const enc = encodeURIComponent;
+// three pictures spread over a film: the first, the middle and the last
+const spread = (xs) => (xs.length <= 3 ? xs : [xs[0], xs[Math.floor(xs.length / 2)], xs[xs.length - 1]]);
+
+/** The pictures that show what a film in this profile looks like: the profile's own examples/ folder, the
+ * built-in profile's when an own copy has none, else pictures from the newest film made in the profile.
+ * Each is { thumb, src }: `thumb` takes ?w=240|480|960, `src` is the picture itself. */
+export function examplesOf(p, films = filmPictures()) {
+  for (const dir of [p.dir, path.join(SKILL_DIR, "profiles", p.id)]) {
+    const d = path.join(dir, "examples");
+    if (!existsSync(d)) continue;
+    const list = readdirSync(d).filter((f) => PICTURE.test(f) && !f.startsWith(".")).sort();
+    if (!list.length) continue;
+    return {
+      from: null,
+      stored: dir === p.dir,
+      list: list.slice(0, 6).map((f) => {
+        const v = Math.round(statSync(path.join(d, f)).mtimeMs);
+        return { file: `examples/${f}`, thumb: `/thumb/p/${enc(p.id)}/examples/${enc(f)}?v=${v}`, src: `/pfiles/${enc(p.id)}/examples/${enc(f)}?v=${v}` };
+      }),
+    };
+  }
+  const film = films.find((f) => f.profile === p.id && f.images.length);
+  if (!film) return { from: null, stored: false, list: [] };
+  return {
+    from: { id: film.id, title: film.title },
+    stored: false,
+    list: spread(film.images).map((f) => ({ file: null, thumb: `/thumb/f/${enc(film.id)}/video/public/img/${enc(f)}`, src: `/files/${enc(film.id)}/video/public/img/${enc(f)}` })),
+  };
+}
+
+/** Every profile as the gallery shows it: what it is, what it suits and what a film in it looks like. */
+export function gallery() {
+  const films = filmPictures();
+  return listProfiles().map(({ dir, ...p }) => ({ ...p, examples: examplesOf({ ...p, dir }, films), films: films.filter((f) => f.profile === p.id).length }));
+}
+
+/** Three pictures from the newest film made in the profile become its examples (1280 pixels wide). */
+export function examplesFromFilm(id) {
+  const p = find(id);
+  const film = filmPictures().find((f) => f.profile === id && f.images.length);
+  if (!film) throw err("det finns ingen film med bilder i den här profilen än", 404);
+  const dst = path.join(writableDir(id), "examples");
+  mkdirSync(dst, { recursive: true });
+  for (const f of readdirSync(dst)) if (PICTURE.test(f)) rmSync(path.join(dst, f), { force: true });
+  spread(film.images).forEach((f, i) => {
+    const src = path.join(loadConfig().filmsPath, film.id, "video/public/img", f);
+    const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", src, "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", path.join(dst, `${i + 1}.jpg`)], { env: toolEnv() });
+    if (r.status !== 0) cpSync(src, path.join(dst, `${i + 1}.jpg`));
+  });
+  return { film: film.title, own: p.own };
+}
+
 export function readProfile(id) {
   const p = find(id);
   const d = p.dir;
@@ -84,6 +139,9 @@ export function readProfile(id) {
     material: files(d, "material").filter((f) => f.name !== "LINKS.md"),
     fonts: files(d, "fonts").filter((f) => /\.(woff2?|ttf|otf)$/i.test(f.name)),
     images: files(d, "img"),
+    examples: examplesOf(p),
+    films: filmPictures().filter((f) => f.profile === id).length,
+    about: prof.about || p.about || "",
     loops: musicLoops(path.join(d, "music"), { profile: true }).map((m) => ({ ...m, path: `music/${m.file}` })),
     loop: defaultLoop(prof, musicLoops(path.join(d, "music"), { profile: true })),
     stills,
@@ -133,7 +191,15 @@ export function saveProfile(id, b) {
     }
     // the placeholder note goes once the profile has been edited by hand or by Claude
     if (/PLACEHOLDER/i.test(next._doc || "")) next._doc = "Client profile. See profiles/README.md in the infofilm skill.";
-    writeJson(f, next);
+    if (typeof b.profile.about === "string") next.about = b.profile.about.trim().slice(0, 240);
+    // only a real change is written, and a new "about" line alone keeps the file's date: the films
+    // made in the profile compare dates to know whether its look has changed
+    const look = (o) => JSON.stringify({ ...o, about: undefined });
+    if (JSON.stringify(next) !== JSON.stringify(cur)) {
+      const st = existsSync(f) ? statSync(f) : null;
+      writeJson(f, next);
+      if (st && look(next) === look(cur)) utimesSync(f, st.atime, st.mtime);
+    }
     fontsChanged = JSON.stringify(next.fonts || {}) !== before;
   }
   // a role switched to the client's own files gets the uploaded files
@@ -172,7 +238,7 @@ export function saveProfile(id, b) {
   return { fontsChanged };
 }
 
-const KINDS = { material: "material", logo: ".", font: "fonts", image: "img", music: "music" };
+const KINDS = { material: "material", logo: ".", font: "fonts", image: "img", music: "music", example: "examples" };
 
 /** A file from the page (base64). Logos land next to profile.json, fonts in fonts/, the rest in material/. */
 export function upload(id, { kind, name, data }) {
@@ -186,6 +252,7 @@ export function upload(id, { kind, name, data }) {
   if (kind === "logo" && !/\.(svg|png)$/i.test(safe)) throw err("loggan ska vara SVG eller PNG");
   if (kind === "font" && !/\.(woff2|woff|ttf|otf)$/i.test(safe)) throw err("typsnitt ska vara woff2, woff, ttf eller otf");
   if (kind === "music" && !/\.(wav|mp3|m4a|aiff?|flac)$/i.test(safe)) throw err("musiken ska vara WAV, MP3, M4A, AIFF eller FLAC");
+  if (kind === "example" && !PICTURE.test(safe)) throw err("exempelbilden ska vara JPG, PNG eller WebP");
   const d = writableDir(id);
   const dir = path.join(d, KINDS[kind]);
   mkdirSync(dir, { recursive: true });
@@ -210,7 +277,7 @@ export function upload(id, { kind, name, data }) {
 }
 
 export function removeFile(id, rel) {
-  if (!/^(material|img|fonts|music)\/[^/]+$/.test(rel || "") || rel.includes("..") || rel === "music/cuts.json") throw err("kan inte ta bort den filen");
+  if (!/^(material|img|fonts|music|examples)\/[^/]+$/.test(rel || "") || rel.includes("..") || rel === "music/cuts.json") throw err("kan inte ta bort den filen");
   const d = writableDir(id);
   rmSync(path.join(d, rel), { force: true });
   if (rel.startsWith("fonts/")) wireFonts(d);
@@ -229,9 +296,9 @@ export function removeFile(id, rel) {
  * with it keep working (they hold their own copy) but can no longer take profile changes. */
 export function deleteProfile(id) {
   const p = find(id);
-  if (!p.own) throw err("en inbyggd avsändare kan inte raderas", 400);
+  if (!p.own) throw err("en inbyggd profil kan inte raderas", 400);
   const busy = runningJob(jobKey(id));
-  if (busy) throw err(`"${busy.title}" körs för avsändaren: avbryt det först`, 409);
+  if (busy) throw err(`"${busy.title}" körs för profilen: avbryt det först`, 409);
   const films = listProjects().filter((x) => x.profile === id).map((x) => x.title);
   const builtin = existsSync(path.join(SKILL_DIR, "profiles", id, "profile.json"));
   const entry = toTrash("avsandare", id, p.dir, p.name);
@@ -246,7 +313,7 @@ export function createProfile(name) {
     .replace(/[̀-ͯ]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  if (!id) throw err("ange avsändarens namn");
+  if (!id) throw err("ange profilens namn");
   if (listProfiles().some((p) => p.id === id)) throw err(`det finns redan en profil som heter ${id}`, 409);
   mkdirSync(ownRoot(), { recursive: true });
   const job = startJob(jobKey(id), "Ny profil", [
@@ -270,7 +337,7 @@ export function profileClaude(id, prompt, title) {
 export const profilePrompt = () => PROFILE_PROMPT.replace("<skill>", SKILL_DIR);
 export const syncPrompt = () => SYNC_PROMPT.replace("<skill>", SKILL_DIR);
 const PROFILE_PROMPT =
-  "Bygg den här profilen från avsändarens material: allt i material/ (grafisk manual, loggor, exempel, presentationer), länkarna i material/LINKS.md och anteckningarna i NOTES.md. Läs skillens profiles/README.md och references/style.md först. Fyll i profile.json (färger per roll, typsnitt, logga, kortform, rörelse, slutkort), style.json (bildstilen för illustrationerna och never-listan), design.json (berättarrösten) och NOTES.md (tonalitet, tilltal, ord, regler). Ta färger, typsnitt och logga ur materialet, gissa aldrig: det som saknas skriver du som en fråga sist i NOTES.md och i ditt svar. Fråga bara om avsändarens identitet (utseende, tonalitet, regler för alla filmer), aldrig om en enskild film: ämne, stämning, längd, format och godkännanden väljs när filmen görs. Finns det länkar i designSystems i profile.json, läs varje designsystem (eller dess ögonblicksbild i design-systems/) och synka in dess tokens enligt avsnittet ”Design systems” i profiles/README.md. Kontrollera kontrasten (bandText på band, ink på surfaceLight, minst 4,5:1). Kör sedan python3 <skill>/template/tools/fetch_fonts.py . för Google-typsnitten. Avsluta med en kort sammanfattning av profilen och vad du behöver från mig.";
+  "Bygg den här profilen från materialet: allt i material/ (grafisk manual, loggor, exempel, presentationer), länkarna i material/LINKS.md och anteckningarna i NOTES.md. Läs skillens profiles/README.md och references/style.md först. Fyll i profile.json (färger per roll, typsnitt, logga, kortform, rörelse, slutkort), style.json (bildstilen för illustrationerna och never-listan), design.json (berättarrösten) och NOTES.md (tonalitet, tilltal, ord, regler). Ta färger, typsnitt och logga ur materialet, gissa aldrig: det som saknas skriver du som en fråga sist i NOTES.md och i ditt svar. Fråga bara om profilens identitet (utseende, tonalitet, regler för alla filmer), aldrig om en enskild film: ämne, stämning, längd, format och godkännanden väljs när filmen görs. Finns det länkar i designSystems i profile.json, läs varje designsystem (eller dess ögonblicksbild i design-systems/) och synka in dess tokens enligt avsnittet ”Design systems” i profiles/README.md. Kontrollera kontrasten (bandText på band, ink på surfaceLight, minst 4,5:1). Kör sedan python3 <skill>/template/tools/fetch_fonts.py . för Google-typsnitten. Avsluta med en kort sammanfattning av profilen och vad du behöver från mig.";
 
 /** The newest change in the skill's template (its code, not node_modules or renders). */
 function templateStamp(dir = path.join(SKILL_DIR, "template")) {
@@ -285,7 +352,7 @@ function templateStamp(dir = path.join(SKILL_DIR, "template")) {
 }
 
 const SYNC_PROMPT =
-  "Synka avsändarens designsystem in i profilen. Läs skillens profiles/README.md, avsnittet \"Design systems\". Läs varje länk i \"designSystems\" i profile.json: med verktyget Artifact (action read) om det är en claude.ai-länk, annars med WebFetch. Spara det du läste som en ögonblicksbild i design-systems/<kortnamn>.md (tokens med värden, typografi, form, bildspråk och tonalitet, och länken och datumet överst) och peka på den med \"file\" på länken. Mappa designsystemets tokens till profilens roller: färger till palette, typsnitt till fonts, hörnradie, kantlinjer och skuggor till card och plate, och bildspråk eller tonalitet till style.json och NOTES.md. Gissa inget: det som inte framgår skriver du som en fråga sist i NOTES.md. Skriv namnet, dagens datum (syncedAt) och ögonblicksbildens sökväg (file) på varje länk i designSystems, och en tabell i NOTES.md under \"Designsystem\" som visar vilken token som blev vilken roll och vad som skiljer mot hur profilen såg ut förut. Kontrollera kontrasten (bandText på band, ink på surfaceLight, minst 4,5:1). Har typsnitten ändrats, kör python3 <skill>/template/tools/fetch_fonts.py . Avsluta med en kort sammanfattning av vad som ändrades.";
+  "Synka profilens designsystem in i profilen. Läs skillens profiles/README.md, avsnittet \"Design systems\". Läs varje länk i \"designSystems\" i profile.json: med verktyget Artifact (action read) om det är en claude.ai-länk, annars med WebFetch. Spara det du läste som en ögonblicksbild i design-systems/<kortnamn>.md (tokens med värden, typografi, form, bildspråk och tonalitet, och länken och datumet överst) och peka på den med \"file\" på länken. Mappa designsystemets tokens till profilens roller: färger till palette, typsnitt till fonts, hörnradie, kantlinjer och skuggor till card och plate, och bildspråk eller tonalitet till style.json och NOTES.md. Gissa inget: det som inte framgår skriver du som en fråga sist i NOTES.md. Skriv namnet, dagens datum (syncedAt) och ögonblicksbildens sökväg (file) på varje länk i designSystems, och en tabell i NOTES.md under \"Designsystem\" som visar vilken token som blev vilken roll och vad som skiljer mot hur profilen såg ut förut. Kontrollera kontrasten (bandText på band, ink på surfaceLight, minst 4,5:1). Har typsnitten ändrats, kör python3 <skill>/template/tools/fetch_fonts.py . Avsluta med en kort sammanfattning av vad som ändrades.";
 
 const lockPreview = (job) => lockJob("preview", job);
 const releasePreview = () => unlockJob("preview");
@@ -300,7 +367,7 @@ export function previewProfile(id) {
     steps.push({ label: "Typsnitt", cmd: "python3", args: [path.join(SKILL_DIR, "template/tools/fetch_fonts.py"), p.dir], cwd: p.dir });
   // one test film for all profiles: one preview at a time
   const other = runningJob("preview");
-  if (other) throw err("testbilder görs redan för en annan avsändare, vänta tills de är klara", 409);
+  if (other) throw err("testbilder görs redan för en annan profil, vänta tills de är klara", 409);
   // made once, and made again when the skill's template has changed or an earlier attempt broke off
   const stamp = String(templateStamp());
   const stampFile = path.join(PREVIEW, ".template-stamp");
@@ -340,8 +407,11 @@ export function profileFile(id, rel) {
     if (!/^out\/stills-[^/]+\/review\/[^/]+_review\.jpg$/.test(r)) throw err("inte tillåtet", 403);
     return path.join(PREVIEW, r);
   }
-  if (!/^(logo\.(svg|png)|img\/[^/]+|material\/[^/]+|music\/[^/]+\.(wav|mp3|m4a|aiff?|flac))$/i.test(rel) || rel.includes("..")) throw err("inte tillåtet", 403);
-  return path.join(find(id).dir, rel);
+  if (!/^(logo\.(svg|png)|img\/[^/]+|material\/[^/]+|examples\/[^/]+\.(jpe?g|png|webp)|music\/[^/]+\.(wav|mp3|m4a|aiff?|flac))$/i.test(rel) || rel.includes("..")) throw err("inte tillåtet", 403);
+  const own = path.join(find(id).dir, rel);
+  // an own copy of a built-in profile shows the built-in examples until it gets its own
+  if (rel.startsWith("examples/") && !existsSync(own)) return path.join(SKILL_DIR, "profiles", id, rel);
+  return own;
 }
 
 /** A project's voice → the profile, so the client's next films get the same narrator. */

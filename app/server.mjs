@@ -12,8 +12,11 @@ import { approve, createProject, deleteProject, PRESETS, reveal, revealFile, run
 import { APP_DIR, KEYS, SKILL_DIR, checkKey, loadConfig, loadSecrets, saveConfig, saveSecrets, toolEnv } from "./lib/config.mjs";
 import { getJob, projectJobs, runningJob, stopAll, stopJob, summary as jobSummary } from "./lib/jobs.mjs";
 import { detail, listProfiles, listProjects, profileDiff, projectDir, saveApp } from "./lib/projects.mjs";
-import { createProfile, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
+import { pruneThumbs, thumb } from "./lib/thumbs.mjs";
+import { createProfile, examplesFromFilm, gallery, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
 import { startJob } from "./lib/jobs.mjs";
+import { cleanWork, shareTools, storage } from "./lib/storage.mjs";
+import { machine, renderPlan } from "./lib/system.mjs";
 
 const PORT = Number(process.env.INFOFILM_PORT || loadConfig().port || 4747);
 const PUBLIC = path.join(APP_DIR, "public");
@@ -155,7 +158,7 @@ async function api(req, res, url) {
       config: { filmsDir: c.filmsDir, filmsPath: c.filmsPath, profilesDir: c.profilesDir, browserExecutable: c.browserExecutable, skillDir: SKILL_DIR },
       keys: Object.fromEntries(KEYS.map((k) => [k, secrets[k] ? "sparad" : process.env[k] ? "från miljön" : ""])),
       checks: await getChecks(url.searchParams.has("recheck")),
-      profiles: listProfiles().map(({ dir, ...p }) => p),
+      profiles: gallery(),
       presets: Object.fromEntries(Object.entries(PRESETS).map(([k, v]) => [k, v.label])),
       platform: process.platform,
       path: toolEnv().PATH,
@@ -182,11 +185,16 @@ async function api(req, res, url) {
   if (m === "POST" && parts[0] === "trash" && parts[1] === "restore") return json(res, 200, restore((await body(req)).entry));
   if (m === "POST" && parts[0] === "trash" && parts[1] === "empty") return json(res, 200, { removed: emptyTrash((await body(req)).entry) });
   if (m === "GET" && parts[0] === "credits") return json(res, 200, await getCredits());
+  // the machine (memory, how a film is rendered on it) and what Infofilm keeps on the disk
+  if (m === "GET" && parts[0] === "system") return json(res, 200, { machine: machine(), plan: renderPlan() });
+  if (m === "GET" && parts[0] === "storage") return json(res, 200, await storage(url.searchParams.has("fresh")));
+  if (m === "POST" && parts[0] === "storage" && parts[1] === "share") return json(res, 202, { job: jobSummary(shareTools()) });
+  if (m === "POST" && parts[0] === "storage" && parts[1] === "clean") return json(res, 200, await cleanWork());
   if (parts[0] === "projects" && parts[1]) {
     const id = parts[1];
     if (m === "GET" && !parts[2]) {
       const d = detail(id);
-      return json(res, 200, { ...d, documents: documents(d.dir, d.approved), jobs: projectJobs(id), running: runningJob(id) ? jobSummary(runningJob(id)) : null, studio: studioPort(id) });
+      return json(res, 200, { ...d, documents: documents(d.dir, d.approved), jobs: projectJobs(id), running: runningJob(id) ? jobSummary(runningJob(id)) : null, studio: studioPort(id), renderNotes: renderPlan().notes });
     }
     if (m === "POST" && parts[2] === "action") {
       const b = await body(req);
@@ -201,7 +209,7 @@ async function api(req, res, url) {
       const docRule = documents(projectDir(id)).files.length ? { script: SCRIPT_DOC, shots: SHOTS_DOC }[b.preset] : null;
       const base = docRule ? `${p.prompt}\n\n${docRule}` : p.prompt;
       const prompt = b.extra ? `${base}\n\nDessutom: ${b.extra}` : base;
-      return json(res, 202, { job: jobSummary(runAction(id, "claude", { title: p.label, prompt })) });
+      return json(res, 202, { job: jobSummary(runAction(id, "claude", { title: p.label, prompt, step: p.step })) });
     }
     if (m === "POST" && parts[2] === "studio") {
       const b = await body(req);
@@ -318,7 +326,7 @@ async function profilesApi(req, res, parts) {
     return { jobs: projectJobs(jobKey(pid)), running: r ? jobSummary(r) : null };
   };
   if (!id && m === "GET") {
-    return json(res, 200, { root: ownRoot(), profiles: listProfiles().map(({ dir, ...p }) => ({ ...p, own: path.dirname(dir) === ownRoot(), running: runningJob(jobKey(p.id)) ? jobSummary(runningJob(jobKey(p.id))) : null })) });
+    return json(res, 200, { root: ownRoot(), profiles: gallery().map((p) => ({ ...p, running: runningJob(jobKey(p.id)) ? jobSummary(runningJob(jobKey(p.id))) : null })) });
   }
   if (!id && m === "POST") {
     const { id: nid, job } = createProfile((await body(req)).name);
@@ -357,6 +365,7 @@ async function profilesApi(req, res, parts) {
     return json(res, 200, { ok: true });
   }
   if (act === "preview") return json(res, 202, { job: jobSummary(previewProfile(id)) });
+  if (act === "examples-from-film") return json(res, 200, examplesFromFilm(id));
   if (act === "delete") return json(res, 200, deleteProfile(id));
   return json(res, 404, { error: "finns inte" });
 }
@@ -376,6 +385,26 @@ const server = http.createServer(async (req, res) => {
       const file = profileFile(decodeURIComponent(id), decodeURIComponent(rest.join("/")));
       if (!existsSync(file)) return json(res, 404, { error: "finns inte" });
       return sendFile(req, res, file, { untrusted: true });
+    }
+
+    // a small copy of a picture, for lists and galleries: /thumb/p/<profile>/<file> or /thumb/f/<film>/<file>, ?w=240|480|960
+    if (url.pathname.startsWith("/thumb/")) {
+      const [, , kind, id, ...rest] = url.pathname.split("/");
+      const rel = decodeURIComponent(rest.join("/"));
+      let file;
+      if (kind === "p") {
+        if (!/^examples\/[^/]+\.(jpe?g|png|webp)$/i.test(rel)) return json(res, 403, { error: "inte tillåtet" });
+        file = profileFile(decodeURIComponent(id), rel);
+      } else if (kind === "f") {
+        if (!/^video\/public\/img\/[^/]+\.jpg$/.test(rel) || rel.includes("..")) return json(res, 403, { error: "inte tillåtet" });
+        file = path.join(projectDir(decodeURIComponent(id)), rel);
+      } else return json(res, 404, { error: "finns inte" });
+      if (!existsSync(file)) return json(res, 404, { error: "finns inte" });
+      const small = await thumb(file, url.searchParams.get("w"));
+      const st = statSync(small);
+      // the address carries the picture's date where it can change, so the browser may keep the copy
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": st.size, "Cache-Control": url.searchParams.has("v") ? "max-age=31536000, immutable" : "max-age=300" });
+      return createReadStream(small).pipe(res);
     }
 
     if (url.pathname.startsWith("/files/")) {
@@ -412,4 +441,11 @@ server.on("error", (e) => {
   console.error(e.code === "EADDRINUSE" ? `porten ${PORT} används redan – körs appen redan?` : e.message);
   process.exit(1);
 });
-server.listen(PORT, "127.0.0.1", () => console.log(`Infofilm: http://localhost:${PORT}`));
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`Infofilm: http://localhost:${PORT}`);
+  try {
+    pruneThumbs();
+  } catch {
+    /* the cache is only a cache */
+  }
+});

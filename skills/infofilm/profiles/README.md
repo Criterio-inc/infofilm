@@ -6,7 +6,7 @@ A profile is the sender's frame: everything a client keeps from film to film, it
 |---|---|
 | `critero` | Critero Consulting AB's own look (Pär Levander's company). It is the **default**. Colours, fonts and logo come from www.criteroconsulting.se; `NOTES.md` maps each role to the site's CSS variable. |
 | `_mall` | The starting point for a new client: a clean, modern, light look with no film grain. |
-| `newsreel` | The original house style: a 1950s instructional-card newsreel with a mascot and Suno jingles. |
+| `newsreel` | The original house style (named Journalfilmen in the app): a 1950s instructional-card newsreel with a mascot and Suno jingles. |
 | `veckorevyn` | House style: a painted Swedish weekly-magazine advertisement of the 1950s, with beaming people, halftone portraits, sunbursts and tomato red. |
 | `nytid` | House style: a Swedish public-information and travel poster from around 1950, gouache and airbrush, calm and forward-looking. |
 | `angverket` | House style: real steampunk, a Victorian engineering engraving in oil colour, brass, copper and gaslight, with film grain. |
@@ -38,6 +38,7 @@ cd /tmp/test/video && node tools/stills.mjs S01-the-year 120,520 && node tools/s
 | Key | What |
 |---|---|
 | `name`, `kicker` | The client's name. The kicker is the small label in the title band. |
+| `about` | One or two sentences in the film's language: what the profile looks like and what it suits. The app shows it where a profile is chosen. |
 | `language`, `locale` | The defaults for a new film (`sv`, `sv-SE`). The locale formats numbers: 8 051 355 · 28,02. |
 | `formats` | Optional. The default formats, for example `["16:9", "1:1"]`. |
 | `palette` | Colours by **role**, never by name (see below). A missing role falls back to the newsreel's colour. |
@@ -94,6 +95,7 @@ A film keeps the copy of the profile it was made with. To bring a later profile 
 ## Assets reused across films (optional)
 | In the profile | Goes to | Use |
 |---|---|---|
+| `examples/1.jpg` … `3.jpg` | (stays in the profile) | What a film in the profile looks like: three illustrations in its style, 1280 pixels wide, shown in the app's profile gallery. Without the folder the app shows pictures from the newest film made in the profile. |
 | `img/ref-*.png` | `art/img/` | A recurring character's reference image. Set `"reference": "img/ref-….png"` in `style.json`. |
 | `voice.json` | `voice/voice.json` | The client's saved narrator, so there is no new voice design for each film. |
 | `music/*.wav` (or mp3) + `music/cuts.json` | `music/suno/` + `music/cuts.json` | The client's sound. The keys are wired by mode: **klipp**: `sting` (a sound logo of 2–5 s before the first word), `bed` (a loop under the speech), `outro` (after the end card). **film**: `theme`, `bed`, `jingle`, `ballad`. A key without a file is simply skipped. |

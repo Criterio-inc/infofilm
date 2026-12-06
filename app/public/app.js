@@ -104,14 +104,14 @@ async function route() {
   closeStream();
   clearInterval(refreshTimer);
   const h = location.hash.slice(1) || "/";
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === `#${h}` || (a.dataset.nav === "kunder" && h.startsWith("/kund"))));
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.getAttribute("href") === `#${h}` || (a.dataset.nav === "profiler" && /^\/(profil|kund)/.test(h)) || (a.dataset.nav === "new" && h.startsWith("/new"))));
   try {
     state = await api("state");
     if (h === "/") return await projectsPage();
     if (h === "/new" || h.startsWith("/new?")) return newPage(new URLSearchParams(h.split("?")[1] || "").get("profile"));
     if (h === "/settings") return settingsPage();
-    if (h === "/kunder") return await customersPage();
-    const k = h.match(/^\/kund\/([^/]+)$/);
+    if (h === "/profiler" || h === "/kunder") return await customersPage();
+    const k = h.match(/^\/(?:profil|kund)\/([^/]+)$/);
     if (k) return await customerPage(decodeURIComponent(k[1]));
     const m = h.match(/^\/p\/([^/]+)$/);
     if (m) return await projectPage(decodeURIComponent(m[1]));
@@ -129,108 +129,231 @@ function checksBanner() {
   return `<div class="panel banner small"><b>${missing.length} sak${missing.length > 1 ? "er" : ""} saknas</b> för att allt ska fungera: ${missing.map((c) => esc(c.label)).join(", ")}. <a href="#/settings">Se Inställningar</a></div>`;
 }
 
+// how far a running job has come, in words: "43 %, ungefär 9 min kvar"
+const etaText = (sec) => (sec == null ? "" : sec < 50 ? "under en minut kvar" : sec < 3600 ? `ungefär ${Math.round(sec / 60)} min kvar` : `ungefär ${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min kvar`);
+const pct = (pr) => (pr?.total ? Math.min(100, Math.round((100 * pr.done) / pr.total)) : null);
+const progressText = (pr) => (pr ? [pr.label, pct(pr) != null && pr.done < pr.total ? `${pct(pr)} %` : "", pr.done < pr.total ? etaText(pr.eta) : ""].filter(Boolean).join(" · ") : "");
+
 async function projectsPage() {
-  const list = await api("projects");
+  const all = await api("projects");
+  const pref = JSON.parse(localStorage.getItem("infofilm.list") || "{}");
+  const sort = ["changed", "profile", "title"].includes(pref.sort) ? pref.sort : "changed";
+  const names = [...new Map(all.map((p) => [p.profile, p.profileName])).entries()].sort((a, b) => a[1].localeCompare(b[1], "sv"));
+  const only = names.some(([id]) => id === pref.only) ? pref.only : "";
+  const list = all.filter((p) => !only || p.profile === only).sort((a, b) =>
+    sort === "title" ? a.title.localeCompare(b.title, "sv") : sort === "profile" ? a.profileName.localeCompare(b.profileName, "sv") || b.modified - a.modified : b.modified - a.modified);
   const steps = (p) => `<div class="steps" title="${p.steps.list.map((s) => s.label).join(" · ")}">${p.steps.list.map((s) => `<span class="${s.done ? "on" : ""}"></span>`).join("")}</div>`;
+  const card = (p) => `
+        <a class="panel card" href="#/p/${encodeURIComponent(p.id)}">
+          <div class="thumb" style="${p.thumb ? `background-image:linear-gradient(transparent 50%,rgba(0,0,0,.55)),url('/thumb/f/${encodeURIComponent(p.id)}/${p.thumb.split("/").map(encodeURIComponent).join("/")}?w=480')` : `background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})`}">${esc(p.title)}</div>
+          <div class="body">
+            <div class="small muted">${esc(p.profileName)} · ${modeName(p.mode)} · ${esc(p.formats.join(" + "))}</div>
+            <div style="margin-top:6px">${p.running
+              ? `<span class="badge run">${esc(p.running.title)}${pct(p.running.progress) != null ? ` ${pct(p.running.progress)} %` : " …"}</span>`
+              : `<span class="badge ${p.stage.key === "done" ? "done" : "next"}">${p.stage.key === "done" ? "Klar" : `Nästa: ${esc(p.waiting || p.stage.label)}`}</span>`}</div>
+            ${steps(p)}
+            <div class="small muted" style="margin-top:6px">${p.scenes ? `${p.scenes} scener · ${p.seconds} s · ` : ""}ändrad ${ago(p.modified)}</div>
+          </div>
+        </a>`;
+  // sorted by profile, the films stand under their profile's name
+  const groups = sort === "profile" ? names.filter(([id]) => list.some((p) => p.profile === id)).map(([id, name]) => `<h2 style="margin:18px 0 10px">${esc(name)}</h2><div class="grid">${list.filter((p) => p.profile === id).map(card).join("")}</div>`).join("") : `<div class="grid">${list.map(card).join("")}</div>`;
   app.innerHTML = `
     <div class="stack">
-      <div class="spread"><div><h1>Filmer</h1><p class="muted">${esc(state.config.filmsPath)}</p></div><a class="btn" href="#/new" style="background:var(--primary);color:#fff;border-color:var(--primary)">+ Ny film</a></div>
+      <div class="spread"><div><h1>Filmer</h1><p class="muted">${esc(state.config.filmsPath)}</p></div><a class="btn primary" href="#/new">+ Ny film</a></div>
       ${checksBanner()}
-      ${list.length ? `<div class="grid">${list.map((p) => `
-        <a class="panel card" href="#/p/${encodeURIComponent(p.id)}">
-          <div class="thumb" style="${p.thumb ? `background-image:linear-gradient(transparent 50%,rgba(0,0,0,.55)),url('${fileUrl(p.id, p.thumb)}')` : `background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})`}">${esc(p.title)}</div>
-          <div class="body">
-            <div class="spread"><span class="small muted">${esc(p.profileName)} · ${modeName(p.mode)} · ${esc(p.formats.join(" + "))}</span>
-            ${p.running ? `<span class="badge run">${esc(p.running.title)} …</span>` : `<span class="badge ${p.stage.key === "done" ? "done" : "next"}">${p.stage.key === "done" ? "Klar" : "Nästa: " + esc(p.stage.label)}</span>`}</div>
-            ${steps(p)}
-            <div class="small muted" style="margin-top:6px">${p.scenes ? `${p.scenes} scener · ${p.seconds} s` : ""} · ändrad ${ago(p.modified)}</div>
-          </div>
-        </a>`).join("")}</div>`
-      : `<div class="panel" style="text-align:center;padding:48px"><h2>Inga filmer än</h2><p class="muted">Börja med en avsändare, ett ämne och ett format, så tar Claude det därifrån.</p><a class="btn" href="#/new">+ Skapa din första film</a></div>`}
+      ${all.length > 1 ? `<div class="row small listbar"><label>Visa</label><select id="fonly"><option value="">Alla profiler (${all.length})</option>${names.map(([id, name]) => `<option value="${esc(id)}" ${id === only ? "selected" : ""}>${esc(name)} (${all.filter((p) => p.profile === id).length})</option>`).join("")}</select>
+        <label>Sortera efter</label><select id="fsort">${[["changed", "Senast ändrad"], ["profile", "Profil"], ["title", "Titel"]].map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : ""}
+      ${all.length ? groups
+      : `<div class="panel" style="text-align:center;padding:48px"><h2>Inga filmer än</h2><p class="muted">Välj en profil, ett ämne och ett format, så tar Claude det därifrån.</p><a class="btn primary" href="#/new">+ Skapa din första film</a></div>`}
     </div>`;
+  const save = (patch) => {
+    localStorage.setItem("infofilm.list", JSON.stringify({ sort, only, ...patch }));
+    projectsPage();
+  };
+  $("#fonly")?.addEventListener("change", (e) => save({ only: e.target.value }));
+  $("#fsort")?.addEventListener("change", (e) => save({ sort: e.target.value }));
   clearInterval(refreshTimer);
-  if (list.some((p) => p.running)) refreshTimer = setInterval(() => (location.hash.slice(1) === "/" || !location.hash ? projectsPage() : null), 5000);
+  // while something runs the list follows it, but not while the user has a menu open
+  if (all.some((p) => p.running)) refreshTimer = setInterval(() => ((location.hash.slice(1) === "/" || !location.hash) && !app.querySelector("select:focus") ? projectsPage() : null), 5000);
 }
 
-// ── new film ──
+// ── new film: a guide in six steps, one choice at a time ──
+const WSTEPS = ["Välj profil", "Välj typ", "Välj format", "Berätta om filmen", "Välj känsla", "Kontrollera och skapa"];
+const WSHORT = ["Profil", "Typ", "Format", "Innehåll", "Känsla", "Skapa"];
 function newPage(preselect) {
-  const profiles = state.profiles.filter((p) => !p.template || p.id === "_mall");
+  const profiles = state.profiles.filter((p) => !p.template);
+  const start = profiles.find((p) => p.id === preselect) || profiles.find((p) => p.id === "critero") || profiles[0];
+  const pick = (list) => list.map((p) => `<label class="pick"><input type="radio" name="profile" value="${esc(p.id)}" ${p.id === start?.id ? "checked" : ""}>${profileCard(p, { tag: "div" })}</label>`).join("");
+  const mine = profiles.filter(isMine);
+  const house = profiles.filter((p) => !isMine(p));
   app.innerHTML = `
-    <form class="panel stack" id="newf" style="max-width:820px;margin:0 auto">
-      <div><h1>Ny film</h1><p class="muted">Projektet skapas i ${esc(state.config.filmsPath)}, i avsändarens profil.</p></div>
-      <div>
-        <label>Titel</label><input type="text" name="title" required placeholder="Budgeten på en minut">
-        <label>Avsändare <span class="hint">– profilen styr färger, typsnitt, logga, bildstil och röst</span></label>
-        <select name="profile">${profiles.map((p) => `<option value="${esc(p.id)}" ${p.id === preselect ? "selected" : ""}>${esc(p.name)}${p.placeholder ? " (platshållare)" : ""}${p.template ? " – mall" : ""}</option>`).join("")}</select>
-        <div class="small muted" id="profinfo" style="margin-top:6px"></div>
+    <form class="wizard" id="newf" novalidate>
+      <div class="whead">
+        <h1>Ny film</h1>
+        <ol class="wbar">${WSHORT.map((t, i) => `<li><button type="button" data-goto="${i}"><span class="n">${i + 1}</span>${t}</button></li>`).join("")}</ol>
       </div>
-      <div>
-        <label>Typ</label>
-        <div class="choice">
-          <label><input type="radio" name="mode" value="klipp" checked><span><b>Klipp</b><span class="small muted">30–90 s, ett budskap: krok, 1–3 scener, slutkort med logga</span></span></label>
-          <label><input type="radio" name="mode" value="film"><span><b>Film</b><span class="small muted">2–15 min i delar</span></span></label>
+
+      <section class="wstep" data-w="0">
+        <h2 class="big">1 · Välj profil</h2>
+        <p class="muted">Profilen bestämmer hur filmen ser ut och låter: färger, typsnitt, logga, bildstil och berättarröst. Bilderna visar hur en film i profilen ser ut.</p>
+        ${mine.length ? `<h3>Mina profiler</h3><div class="grid pgrid">${pick(mine)}</div>` : ""}
+        ${house.length ? `<h3>Husstilar</h3><div class="grid pgrid">${pick(house)}</div>` : ""}
+        <p class="small muted" style="margin-top:14px">Saknas profilen du vill ha? <a href="#/profiler">Skapa en ny under Profiler</a> och kom tillbaka hit.</p>
+      </section>
+
+      <section class="wstep panel" data-w="1" hidden>
+        <h2 class="big">2 · Välj typ</h2>
+        <p class="muted">Ett kort klipp med ett enda budskap, eller en längre film i flera delar.</p>
+        <div class="choice bigchoice">
+          <label><input type="radio" name="mode" value="klipp" checked><span><b>Klipp</b><span class="small muted">30 till 90 sekunder. Ett budskap: en krok, en till tre scener och ett slutkort med logga. Passar sociala medier och intranät.</span></span></label>
+          <label><input type="radio" name="mode" value="film"><span><b>Film</b><span class="small muted">2 till 15 minuter i delar. Passar utbildning, föredrag och längre förklaringar.</span></span></label>
         </div>
-        <label>Format</label>
-        <div class="choice">
-          <label><input type="checkbox" name="formats" value="16:9" checked><span><b>16:9 liggande</b><span class="small muted">webb, YouTube, presentationer</span></span></label>
-          <label><input type="checkbox" name="formats" value="1:1" checked><span><b>1:1 kvadrat</b><span class="small muted">LinkedIn, Facebook</span></span></label>
-          <label><input type="checkbox" name="formats" value="9:16"><span><b>9:16 stående</b><span class="small muted">Reels, Stories</span></span></label>
+        <label>Hur lång?</label>
+        <div class="choice chips4" id="len"></div>
+      </section>
+
+      <section class="wstep panel" data-w="2" hidden>
+        <h2 class="big">3 · Välj format</h2>
+        <p class="muted">Välj ett eller flera. Filmen görs i varje format du väljer, och det första blir huvudformatet. Fler format tar längre tid att göra färdiga.</p>
+        <div class="choice bigchoice">
+          <label><input type="checkbox" name="formats" value="16:9"><span><i class="fshape" style="aspect-ratio:16/9"></i><b>16:9 liggande</b><span class="small muted">Webb, YouTube, presentationer</span></span></label>
+          <label><input type="checkbox" name="formats" value="1:1"><span><i class="fshape" style="aspect-ratio:1/1"></i><b>1:1 kvadrat</b><span class="small muted">LinkedIn, Facebook</span></span></label>
+          <label><input type="checkbox" name="formats" value="9:16"><span><i class="fshape" style="aspect-ratio:9/16"></i><b>9:16 stående</b><span class="small muted">Reels, Stories</span></span></label>
         </div>
-      </div>
-      <div>
-        <h2>Brief</h2>
-        <label>Ämne <span class="hint">– vad filmen handlar om</span></label><textarea name="topic" required placeholder="Hur kommunens budget fördelas och vad som ändras 2027"></textarea>
+      </section>
+
+      <section class="wstep panel" data-w="3" hidden>
+        <h2 class="big">4 · Berätta om filmen</h2>
+        <p class="muted">Det här blir briefen som Claude skriver manuset efter. Titel och ämne räcker, resten gör filmen träffsäkrare.</p>
+        <label>Titel</label><input type="text" name="title" placeholder="Budgeten på en minut">
+        <label>Ämne <span class="hint">– vad filmen handlar om</span></label><textarea name="topic" placeholder="Hur kommunens budget fördelas och vad som ändras 2027"></textarea>
         <div class="two">
-          <div><label>Målgrupp</label><input type="text" name="audience" placeholder="Medborgare, chefer, medarbetare …"></div>
-          <div><label>Kanal</label><select name="channel"><option>LinkedIn</option><option>Webbplats</option><option>Intranät</option><option>Möte / presentation</option><option>YouTube</option><option>Annat</option></select></div>
-          <div><label>Längd</label><select name="length" id="len"></select></div>
-          <div><label>Syfte <span class="hint">– det tittaren ska ta med sig</span></label><input type="text" name="purpose"></div>
+          <div><label>Målgrupp <span class="hint">– vem ska se den?</span></label><input type="text" name="audience" placeholder="Medborgare, chefer, medarbetare …"></div>
+          <div><label>Kanal <span class="hint">– var ska den visas?</span></label><select name="channel"><option>LinkedIn</option><option>Webbplats</option><option>Intranät</option><option>Möte / presentation</option><option>YouTube</option><option>Annat</option></select></div>
         </div>
-        <label>Underlag <span class="hint">– länkar, siffror, källor, vad som måste med eller inte får sägas</span></label><textarea name="notes"></textarea>
+        <label>Syfte <span class="hint">– det tittaren ska ta med sig</span></label><input type="text" name="purpose">
+        <label>Underlag <span class="hint">– valfritt: länkar, siffror, källor, vad som måste med eller inte får sägas</span></label><textarea name="notes" rows="2"></textarea>
         <label>Utgå från ett dokument <span class="hint">– valfritt: en presentation, en PDF eller ett Word-dokument som Claude läser och gör filmen av</span></label>
         <input type="file" id="newdocs" multiple accept="${DOC_ACCEPT}">
         <div class="small muted" id="docinfo" style="margin-top:4px">Claude läser varje sida och talaranteckningarna, och föreslår vad filmen ska säga innan manuset skrivs. Keynote och Pages: spara som PDF eller PowerPoint först.</div>
-      </div>
-      <div>
-        <h2>Stämning</h2>
-        <p class="small muted" style="margin-top:-4px">Avsändarens utseende och tonalitet ligger fast. Stämningen styr tempo, bilder, musik och tilltal i just den här filmen.</p>
+      </section>
+
+      <section class="wstep panel" data-w="4" hidden>
+        <h2 class="big">5 · Välj känsla</h2>
+        <p class="muted">Profilens utseende och tonalitet ligger fast. Stämningen styr tempo, bilder, musik och tilltal i just den här filmen.</p>
         <div class="choice moods">${MOODS.map(([v, l, d], i) => `<label><input type="radio" name="mood" value="${v}" ${i === 0 ? "checked" : ""}><span><b>${l}</b><span class="small muted">${d}</span></span></label>`).join("")}</div>
         <input type="text" name="moodOwn" placeholder="Eller med egna ord, till exempel ”somrig och lite nostalgisk”" style="margin-top:8px">
-        <div class="two">
-          <div><label>Slutkortets rad</label><input type="text" name="endLine" id="endline"></div>
-          <div><label>Kicker <span class="hint">– valfritt, liten text i titelbandet</span></label><input type="text" name="kicker"></div>
-          <div><label>Godkänner filmen <span class="hint">– valfritt</span></label><input type="text" name="approver"></div>
-        </div>
         <label>Bakgrundsmusik <span class="hint">– en lugn slinga lågt under rösten, eller ingen</span></label><select name="music" id="musicsel"></select>
-        <label>Designsystem <span class="hint">– valfritt: länkar eller mappar för just den här filmen, utöver avsändarens (en per rad). Claude läser dem före manus, bildprompter och scener.</span></label><textarea name="designSystems" rows="2" placeholder="https://claude.ai/…"></textarea>
+        <div class="small muted" id="musicinfo" style="margin-top:4px"></div>
+      </section>
+
+      <section class="wstep panel" data-w="5" hidden>
+        <h2 class="big">6 · Kontrollera och skapa</h2>
+        <p class="muted">Stämmer det här? Manus, stämning och musik går att ändra i filmen efteråt.</p>
+        <table class="wsum" id="wsum"></table>
+        <details style="margin-top:14px"><summary>Fler val</summary>
+          <div class="two">
+            <div><label>Slutkortets rad <span class="hint">– texten på sista bilden</span></label><input type="text" name="endLine" id="endline"></div>
+            <div><label>Kicker <span class="hint">– valfritt, liten text i titelbandet</span></label><input type="text" name="kicker"></div>
+            <div><label>Godkänner filmen <span class="hint">– valfritt</span></label><input type="text" name="approver"></div>
+          </div>
+          <label>Designsystem <span class="hint">– valfritt: länkar eller mappar för just den här filmen, utöver profilens (en per rad). Claude läser dem före manus, bildprompter och scener.</span></label><textarea name="designSystems" rows="2" placeholder="https://claude.ai/…"></textarea>
+        </details>
+        <label class="row" style="font-weight:400;margin-top:14px"><input type="checkbox" name="startClaude" checked> <span id="startlbl">Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)</span></label>
+        <div id="newlog" style="margin-top:10px"></div>
+      </section>
+
+      <div class="wfoot">
+        <button type="button" id="wback">← Tillbaka</button>
+        <span class="muted small" id="newstatus"></span>
+        <button type="button" class="primary" id="wnext"></button>
+        <button type="submit" class="primary" id="wcreate" hidden>Skapa filmen</button>
       </div>
-      <label class="row" style="font-weight:400"><input type="checkbox" name="startClaude" checked> <span id="startlbl">Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)</span></label>
-      <div class="row"><button class="primary" type="submit">Skapa filmen</button><span class="muted small" id="newstatus"></span></div>
-      <div id="newlog"></div>
     </form>`;
   const f = $("#newf");
+  let step = preselect && start?.id === preselect ? 1 : 0;
+  let reached = step;
+  let formatsTouched = false;
   const lengths = () => {
-    const klipp = f.mode.value === "klipp";
-    $("#len").innerHTML = (klipp ? ["30 sekunder", "45 sekunder", "60 sekunder", "90 sekunder"] : ["3 minuter", "5 minuter", "8 minuter", "12 minuter"]).map((x, i) => `<option ${i === 2 - (klipp ? 0 : 1) ? "selected" : ""}>${x}</option>`).join("");
+    const klipp = val("mode") === "klipp";
+    $("#len").innerHTML = (klipp ? ["30 sekunder", "45 sekunder", "60 sekunder", "90 sekunder"] : ["3 minuter", "5 minuter", "8 minuter", "12 minuter"]).map((x, i) => `<label><input type="radio" name="length" value="${x}" ${i === 2 - (klipp ? 0 : 1) ? "checked" : ""}><span><b>${x}</b></span></label>`).join("");
   };
+  const val = (n) => String(new FormData(f).get(n) || "");
+  const chosen = () => state.profiles.find((x) => x.id === val("profile"));
   const prof = () => {
-    const p = state.profiles.find((x) => x.id === f.profile.value);
-    const ds = p?.designSystems ? ` · ${p.designSystems === 1 ? "ett länkat designsystem" : `${p.designSystems} länkade designsystem`}` : "";
+    const p = chosen();
     const loops = p?.loops || [];
-    $("#musicsel").innerHTML = [["none", "Ingen bakgrundsmusik"], ...loops.map((m) => [m.key, `Slingan ${m.label}`])].map(([v, l]) => `<option value="${esc(v)}" ${v === (p?.loop || "none") ? "selected" : ""}>${esc(l)}</option>`).join("")
-      + (loops.length ? "" : `<option disabled>Avsändaren har inga slingor än – lägg till under Avsändare</option>`);
-    // the sender's end-card line and formats as a start; the film may differ
-    if (!f.endLine.dataset.touched) f.endLine.value = p?.endLine || "";
-    f.querySelectorAll("input[name=formats]").forEach((c) => (c.checked = (p?.formats || ["16:9", "1:1"]).includes(c.value)));
-    $("#profinfo").innerHTML = p ? `${swatch(p.palette)} ${p.placeholder ? `<span class="warn">Profilen har platshållare för färger och logga – fyll i den innan filmen ska ut.</span>` : esc(p.language || "")}${ds}` : "";
+    $("#musicsel").innerHTML = [["none", "Ingen bakgrundsmusik"], ...loops.map((m) => [m.key, `Slingan ${m.label}`])].map(([v, l]) => `<option value="${esc(v)}" ${v === (p?.loop || "none") ? "selected" : ""}>${esc(l)}</option>`).join("");
+    $("#musicinfo").textContent = loops.length ? "" : `${p?.name || "Profilen"} har inga musikslingor än. Du kan lägga till musik senare, i filmen eller under Profiler.`;
+    // the profile's end-card line and formats as a start; the film may differ
+    if (!$("#endline").dataset.touched) $("#endline").value = p?.endLine || "";
+    if (!formatsTouched) f.querySelectorAll("input[name=formats]").forEach((c) => (c.checked = (p?.formats || ["16:9", "1:1"]).includes(c.value)));
   };
-  f.endLine.addEventListener("input", () => (f.endLine.dataset.touched = "1"));
+  $("#endline").addEventListener("input", () => ($("#endline").dataset.touched = "1"));
+  // what stops the step from being left, or "" when it is filled in
+  const lacks = (i) => {
+    if (i === 0 && !chosen()) return "Välj en profil";
+    if (i === 2 && !new FormData(f).getAll("formats").length) return "Välj minst ett format";
+    if (i === 3 && !val("title").trim()) return "Ge filmen en titel";
+    if (i === 3 && !val("topic").trim() && !$("#newdocs").files.length) return "Skriv vad filmen handlar om, eller välj ett dokument";
+    return "";
+  };
+  const summaryRows = () => {
+    const fd = new FormData(f);
+    const p = chosen();
+    const d = [...$("#newdocs").files];
+    const mood = String(fd.get("moodOwn") || "").trim() || moodLabel(fd.get("mood"));
+    const rows = [
+      [0, "Profil", `${swatch(p?.palette)} ${esc(p?.name || "")}`],
+      [1, "Typ och längd", `${modeName(fd.get("mode"))}, ${esc(fd.get("length") || "")}`],
+      [2, "Format", esc(list(fd.getAll("formats")))],
+      [3, "Titel", esc(fd.get("title"))],
+      [3, "Ämne", esc(fd.get("topic")) || `<span class="muted">Claude föreslår ämnet ur dokumentet</span>`],
+      [3, "Målgrupp", esc(fd.get("audience")) || `<span class="muted">inte angiven</span>`],
+      [3, "Syfte", esc(fd.get("purpose")) || `<span class="muted">inte angivet</span>`],
+      [3, "Kanal", esc(fd.get("channel"))],
+      ...(d.length ? [[3, "Dokument", esc(list(d.map((x) => x.name)))]] : []),
+      [4, "Stämning", esc(mood)],
+      [4, "Bakgrundsmusik", esc($("#musicsel").selectedOptions[0]?.textContent || "Ingen bakgrundsmusik")],
+    ];
+    $("#wsum").innerHTML = rows.map(([i, k, v]) => `<tr><th>${k}</th><td>${v}</td><td><button type="button" class="link small" data-goto="${i}">Ändra</button></td></tr>`).join("");
+    $("#wsum").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => go(Number(b.dataset.goto))));
+  };
+  const go = (i) => {
+    // forward only past steps that are filled in
+    for (let k = step; k < i; k++) {
+      const why = lacks(k);
+      if (why) {
+        toast(why);
+        i = k;
+        break;
+      }
+    }
+    step = i;
+    reached = Math.max(reached, step);
+    f.querySelectorAll(".wstep").forEach((s) => (s.hidden = Number(s.dataset.w) !== step));
+    f.querySelectorAll(".wbar button").forEach((b, k) => {
+      b.classList.toggle("on", k === step);
+      b.classList.toggle("done", k < step || (k <= reached && k !== step));
+      b.disabled = k > reached + 1;
+    });
+    $("#wback").hidden = step === 0;
+    $("#wnext").hidden = step === WSTEPS.length - 1;
+    $("#wcreate").hidden = step !== WSTEPS.length - 1;
+    if (step < WSTEPS.length - 1) $("#wnext").textContent = `Nästa: ${WSTEPS[step + 1]} →`;
+    if (step === 0) $("#newstatus").textContent = chosen() ? `Vald profil: ${chosen().name}` : "";
+    else $("#newstatus").textContent = "";
+    if (step === WSTEPS.length - 1) summaryRows();
+    window.scrollTo({ top: 0 });
+  };
+  f.querySelectorAll(".wbar [data-goto]").forEach((b) => b.addEventListener("click", () => go(Number(b.dataset.goto))));
+  $("#wnext").addEventListener("click", () => go(step + 1));
+  $("#wback").addEventListener("click", () => go(step - 1));
   const docs = () => [...$("#newdocs").files];
   $("#newdocs").addEventListener("change", () => {
     const d = docs();
     // with a document the topic can come from it, and Claude starts by reading it
-    f.topic.required = !d.length;
-    f.topic.placeholder = d.length ? "Valfritt: Claude föreslår ämnet ur dokumentet" : "Hur kommunens budget fördelas och vad som ändras 2027";
+    f.elements.topic.placeholder = d.length ? "Valfritt: Claude föreslår ämnet ur dokumentet" : "Hur kommunens budget fördelas och vad som ändras 2027";
     $("#startlbl").textContent = d.length ? "Låt Claude läsa dokumentet direkt och föreslå filmens budskap (kostar inget extra utöver ditt Claude-abonnemang)" : "Låt Claude börja direkt med research och manus (kostar inget extra utöver ditt Claude-abonnemang)";
     $("#docinfo").innerHTML = d.length
       ? `${d.map((x) => `${esc(x.name)} <span class="muted">${sizeText(x.size)}</span>`).join(" · ")}<br>Innehållet skickas till Claude. Filerna ligger kvar i filmens mapp och hamnar aldrig på GitHub.${d.some((x) => /\.(key|pages)$/i.test(x.name)) ? ` <span class="warn">Keynote och Pages går inte alltid att läsa: spara som PDF eller PowerPoint om det strular.</span>` : ""}`
@@ -238,12 +361,20 @@ function newPage(preselect) {
   });
   f.addEventListener("change", (e) => {
     if (e.target.name === "mode") lengths();
-    if (e.target.name === "profile") prof();
+    if (e.target.name === "formats") formatsTouched = true;
+    if (e.target.name === "profile") {
+      prof();
+      $("#newstatus").textContent = `Vald profil: ${chosen()?.name || ""}`;
+    }
   });
   lengths();
   prof();
+  go(step);
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
+    // Enter in a text field means "next" until the last step
+    if (step < WSTEPS.length - 1) return go(step + 1);
+    for (let k = 0; k < WSTEPS.length - 1; k++) if (lacks(k)) return go(k), toast(lacks(k));
     const fd = new FormData(f);
     const b = Object.fromEntries(fd.entries());
     b.formats = fd.getAll("formats");
@@ -259,9 +390,10 @@ function newPage(preselect) {
       if (!String(b.topic || "").trim()) b.topic = `Det som dokumentet ${list(d.map((x) => x.name))} handlar om`;
     }
     f.querySelector("button[type=submit]").disabled = true;
+    $("#wback").disabled = true;
     try {
       const { id, job } = await api("projects", { body: b });
-      $("#newstatus").textContent = "Skapar projektet (installerar verktygen, ca en minut) …";
+      $("#newstatus").textContent = "Skapar filmen …";
       watchJob(job.id, $("#newlog"), async (status) => {
         if (status === "done" && d.length) {
           const pid = encodeURIComponent(id);
@@ -279,11 +411,13 @@ function newPage(preselect) {
         else {
           $("#newstatus").innerHTML = `Det gick inte, se loggen. Projektet finns ändå: <a href="#/p/${encodeURIComponent(id)}">öppna det</a> och be Claude titta på felet, eller välj en annan titel.`;
           f.querySelector("button[type=submit]").disabled = false;
+          $("#wback").disabled = false;
         }
       });
     } catch (err) {
       toast(err.message);
       f.querySelector("button[type=submit]").disabled = false;
+      $("#wback").disabled = false;
     }
   });
 }
@@ -293,8 +427,8 @@ const viewStep = {}; // the step the user looks at, per film (else the next one 
 const STEP_INTRO = {
   script: "Claude tar fram fakta ur källor och skriver manuset utifrån briefen. Du läser och godkänner.",
   voice: "Berättaren läser manuset scen för scen. Du lyssnar innan du går vidare.",
-  images: "En illustration per scen i avsändarens bildstil. Siffror och rubriker ritas ovanpå i filmen, aldrig i bilden.",
-  review: "Claude bygger scenerna: rubriker, diagram och siffror som dyker upp när berättaren säger dem. Sedan tittar du på en snabbversion.",
+  images: "En illustration per scen i profilens bildstil. Siffror och rubriker ritas ovanpå i filmen, aldrig i bilden.",
+  review: "Titta på hela filmen i en snabbversion innan de färdiga filmerna görs.",
   deliver: "De färdiga filmerna i alla format, med jämn ljudnivå och undertexter.",
 };
 const CHIPS = {
@@ -403,8 +537,8 @@ async function jobText(jobId) {
 }
 
 const stepOf = (title) =>
-  /^Uppdatera filmen/.test(title) ? null : /^Röst/.test(title) ? "voice" : /^Bilder|bildprompter/i.test(title) ? "images" : /Snabbförhandsvisning|Stillbilder|bygg scenerna|granska|Musikprompt|^Musik|^Textning|^Levande kort/i.test(title) ? "review"
-  : /^Rendera/.test(title) ? "deliver" : /research och manus|^Läs dokumentet/i.test(title) ? "script" : null;
+  /^Uppdatera filmen/.test(title) ? null : /^Röst/.test(title) ? "voice" : /^Bilder|bildprompter/i.test(title) ? "images" : /Snabbversion|Snabbförhandsvisning|Stillbilder|bygg scenerna|granska|Musikprompt|^Musik|^Textning|^Levande kort/i.test(title) ? "review"
+  : /^Rendera|^Färdiga filmer/.test(title) ? "deliver" : /research och manus|^Läs dokumentet/i.test(title) ? "script" : null;
 const kr = (n) => new Intl.NumberFormat("sv-SE").format(n);
 const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} och ${xs[xs.length - 1]}` : xs[0] || "");
 
@@ -425,7 +559,7 @@ async function projectPage(id) {
   const shotsReady = illus.length > 0 && illus.every(shotOf);
   const missingIds = illus.filter((s) => !s.img).map((s) => `film-${s.id}`);
   const missingImgs = missingIds.length;
-  const unnarrated = p.scenes.filter((s) => !s.narrated);
+  const unnarrated = p.scenes.filter((s) => !s.narrated && String(s.text || "").trim());
   const chars = unnarrated.reduce((n, s) => n + (s.text || "").length, 0);
   const previewStale = p.preview && p.preview.mtime < p.timelineMtime;
   // what shows the film as it is now: a quick version or a finished film made after the last change
@@ -485,7 +619,7 @@ async function projectPage(id) {
       <div class="row" style="margin-top:8px"><label class="btn" style="margin:0">Lägg till dokument<input type="file" id="docup" multiple accept="${DOC_ACCEPT}" hidden ${busy ? "disabled" : ""}></label>
         ${hasDoc ? `${run("data-docread", "Läs dokumentet igen", false)}<button class="link small" data-reveal="dokument">Visa i Finder</button>` : ""}</div>
       ${doc.pictures?.length ? `<h3 style="margin:14px 0 4px">Bilder i dokumentet</h3>
-        <p class="small muted" style="margin:0 0 8px">Diagram och siffror ritas om i avsändarens stil. Foton och illustrationer ur dokumentet får bara komma med i filmen om avsändaren äger rätten till dem: kryssa i dem här, så kan du välja dem i steget Bilder.</p>
+        <p class="small muted" style="margin:0 0 8px">Diagram och siffror ritas om i profilens stil. Foton och illustrationer ur dokumentet får bara komma med i filmen om ni äger rätten till dem: kryssa i dem här, så kan du välja dem i steget Bilder.</p>
         <div class="thumbs docthumbs">${doc.pictures.map((x) => `<figure><img loading="lazy" src="${fileUrl(id, x.file)}" alt=""><figcaption>${esc(pageWord(x))} · ${x.width}×${x.height}${x.usedBy.length ? ` · i scen ${esc(x.usedBy.join(", "))}` : ""}<label class="row small" style="font-weight:400;margin:4px 0 0;gap:6px"><input type="checkbox" data-owned="${esc(x.file)}" ${x.owned ? "checked" : ""} ${busy ? "disabled" : ""}> Vi äger rätten</label></figcaption></figure>`).join("")}</div>` : ""}
       ${doc.approved && !noScript ? `<details style="margin-top:8px"><summary>Förslaget du godkände</summary>${proposal}</details>` : ""}
     </details>`;
@@ -514,12 +648,12 @@ async function projectPage(id) {
         <div class="row" style="margin-top:8px">${pay("voice-preview", p.voice.previews.length ? "Gör tre nya prov" : "Gör tre röstprov", "Tre röstprov (ElevenLabs, några hundra tecken)").replace('class="primary"', "")}</div></details>`;
     } else if (unnarrated.length) {
       card.title = "Läs in rösten";
-      card.text = `${esc(p.voice.name || "Berättaren")} läser ${unnarrated.length === p.scenes.length ? "manuset" : `${unnarrated.length} ändrade scener`}, scen för scen. Efteråt lyssnar du.`;
+      card.text = `${esc(p.voice.name || "Berättaren")} läser ${unnarrated.length === p.scenes.length ? "manuset" : unnarrated.length === 1 ? "den ändrade scenen" : `${unnarrated.length} ändrade scener`}, scen för scen. Efteråt lyssnar du.`;
       card.facts = [`Kostar ungefär ${kr(chars)} tecken<span data-credit="eleven"></span>`, "Tar ungefär en minut"];
       card.main = pay("narrate", "Läs in rösten", `Berättarröst, ungefär ${kr(chars)} tecken hos ElevenLabs`);
       card.more = `<details style="margin-top:8px"><summary>Byt röst</summary>${picker}</details>`;
     } else {
-      card.title = "Lyssna på rösten";
+      card.title = done.voice && cur !== "voice" ? "Rösten är inläst" : "Lyssna på rösten";
       card.text = "Lyssna scen för scen. Låter något fel, skriv vad i rutan nedanför så skriver Claude om texten, och bara den scenen läses in igen.";
       card.body = `<div class="scenes">${p.scenes.filter((s) => s.audio).map((s) => `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.name)}</b></div><audio controls preload="none" src="${fileUrl(id, s.audio)}"></audio><p class="small muted">${esc(s.text)}</p></div>`).join("")}</div>`;
       card.main = goNext;
@@ -538,7 +672,7 @@ async function projectPage(id) {
   if (view === "images") {
     if (!shotsReady) {
       card.title = "Låt Claude beskriva bilderna";
-      card.text = "Claude skriver en bildbeskrivning per scen i avsändarens bildstil. Du läser dem innan något kostar pengar.";
+      card.text = "Claude skriver en bildbeskrivning per scen i profilens bildstil. Du läser dem innan något kostar pengar.";
       card.facts = ["Tar någon minut", "Ingår i ditt Claude-abonnemang"];
       card.main = run('data-preset="shots"', "Beskriv bilderna");
     } else if (missingImgs) {
@@ -548,8 +682,8 @@ async function projectPage(id) {
       card.body = `<div class="scenes">${illus.filter((s) => !s.img).map((s) => `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.id)}</b></div><p class="small">${esc(shotOf(s).prompt)}</p></div>`).join("")}</div>`;
       card.main = pay("images", card.title, `${missingImgs} illustrationer (Gemini via OpenRouter, ca 0,14 dollar styck)`, missingIds);
     } else {
-      card.title = "Titta på bilderna";
-      card.text = "Gör om en bild som inte blev bra. Siffror och text läggs på i nästa steg.";
+      card.title = cur !== "images" ? "Bilderna är klara" : "Titta på bilderna";
+      card.text = "En bild per scen. Gör om en bild som inte blev bra. Siffror och text ritas ovanpå i filmen, aldrig i bilden.";
       card.body = `<div class="thumbs big">${illus.map((s) => `<figure><img loading="lazy" src="${fileUrl(id, s.img)}" alt=""><figcaption class="spread"><span>${esc(s.title || s.id)}</span>${shotOf(s)?.source ? `<span class="small muted">ur dokumentet</span>` : `<button class="link small" data-redo="film-${esc(s.id)}" ${busy ? "disabled" : ""}>Gör om</button>`}</figcaption></figure>`).join("")}</div>`;
       card.main = goNext;
     }
@@ -559,19 +693,20 @@ async function projectPage(id) {
     const own = p.documents.pictures.filter((x) => x.owned);
     card.more += own.length
       ? `<details style="margin-top:8px" ${illus.some((s) => shotOf(s)?.source) ? "open" : ""}><summary>Bilder ur dokumentet (${own.length})</summary>
-        <p class="small muted">Välj en bild som avsändaren äger rätten till i stället för en ny från Gemini. Den kostar inget.</p>
+        <p class="small muted">Välj en bild som ni äger rätten till i stället för en ny från Gemini. Den kostar inget.</p>
         <div class="stack">${illus.map((s) => {
           const src = shotOf(s)?.source || "";
           const cur = own.find((x) => x.file === src);
           return `<div class="row docpick">${cur ? `<img src="${fileUrl(id, cur.file)}" alt="">` : `<span class="docpick-empty"></span>`}<span style="flex:1;min-width:140px"><b>${esc(s.title || s.id)}</b></span>
             <select data-usepic="${esc(s.id)}" ${busy ? "disabled" : ""}><option value="">Ny bild från Gemini</option>${own.map((x) => `<option value="${esc(x.file)}" ${x.file === src ? "selected" : ""}>${esc(pageWord(x))}: ${esc(x.file.split("/").pop())}${x.width < 1200 ? " (liten)" : ""}</option>`).join("")}</select></div>`;
         }).join("")}</div></details>`
-      : `<p class="small muted" style="margin-top:8px">Dokumentet har ${p.documents.pictures.length === 1 ? "en bild" : `${p.documents.pictures.length} bilder`}. Kryssa i under Manus → Dokumentet vilka avsändaren äger rätten till, så kan du använda dem här i stället för nya bilder.</p>`;
+      : `<p class="small muted" style="margin-top:8px">Dokumentet har ${p.documents.pictures.length === 1 ? "en bild" : `${p.documents.pictures.length} bilder`}. Kryssa i under Manus → Dokumentet vilka ni äger rätten till, så kan du använda dem här i stället för nya bilder.</p>`;
   }
 
   if (view === "review") {
     if (!p.scenesBuilt) {
       card.title = "Låt Claude bygga scenerna";
+      card.text = "Claude bygger scenerna: rubriker, diagram och siffror som dyker upp när berättaren säger dem. Sedan tittar du på en snabbversion.";
       card.facts = ["Tar 5 till 15 minuter", "Ingår i ditt Claude-abonnemang"];
       card.main = run('data-preset="scenes"', "Bygg scenerna");
     } else if (!watch) {
@@ -581,12 +716,14 @@ async function projectPage(id) {
         : "En snabbversion i halv upplösning av hela filmen, med röst och bilder, så att du kan titta på den här.";
       card.facts = ["Tar några minuter", "Kostar inget"];
       card.main = run('data-act="preview"', p.preview ? "Gör en ny snabbversion" : "Gör en snabbversion");
+      card.heavy = true;
     } else if (!done.review) {
       card.title = "Titta på filmen";
       card.text = `${watch.kind === "film" ? "Du tittar på den färdiga filmen. Den" : "Snabbversionen"} är gjord ${when(watch.mtime)}, efter den senaste ändringen. Är något fel, skriv det i rutan nedanför. Claude ändrar, och du gör en ny snabbversion. Annars trycker du på Ser bra ut.`;
       card.main = run('data-approve="review"', "Ser bra ut");
     } else {
       card.title = "Filmen är godkänd";
+      card.text = `Du godkände filmen ${when(p.approved?.review || watch.mtime)}. Ändrar du något efteråt gör du en ny snabbversion och godkänner igen.`;
       card.main = goNext;
     }
     const ms = p.music || { loops: [], bed: "" }; // an older server sends no music
@@ -595,14 +732,14 @@ async function projectPage(id) {
       <div class="row"><label style="margin:0">Bakgrundsmusik</label><select id="bedsel" style="width:auto" ${busy ? "disabled" : ""}>${[["", "Ingen"], ...ms.loops.map((m) => [m.key, /^bed-eget-/.test(m.key) ? m.label : `Slingan ${m.label}`])].map(([v, l]) => `<option value="${esc(v)}" ${v === ms.bed ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
       ${ms.loops.find((m) => m.key === ms.bed && m.src) ? `<audio controls preload="none" src="${fileUrl(id, ms.loops.find((m) => m.key === ms.bed && m.src).src)}" style="flex:1;min-width:200px"></audio>` : ""}
       <label class="btn" style="margin:0">Ladda upp eget ljud<input type="file" id="ownaudio" accept=".wav,.mp3,.m4a,.aif,.aiff,.flac" hidden ${busy ? "disabled" : ""}></label></div>
-      <p class="small muted" style="margin:6px 0 0">${ms.loops.length ? "Ett eget ljud gäller bara den här filmen. Musiken ligger lågt under rösten och lite högre i pauserna." : `Avsändaren har inga slingor än: ladda upp ett eget ljud här, eller lägg till slingor under Avsändare → ${esc(p.profileName)} → Musik.`}</p>`;
+      <p class="small muted" style="margin:6px 0 0">${ms.loops.length ? "Ett eget ljud gäller bara den här filmen. Musiken ligger lågt under rösten och lite högre i pauserna." : `Profilen har inga slingor än: ladda upp ett eget ljud här, eller lägg till slingor under Profiler → ${esc(p.profileName)} → Musik.`}</p>`;
     // a prompt for Suno, written by Claude from everything the film is: the user makes the music there
     const sp = p.sunoPrompt;
     const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
     const copyField = (label, value, rows = 1) => `<div><div class="spread"><label style="margin:8px 0 4px">${label}</label><button type="button" class="link small" data-copy="${esc(value)}">Kopiera</button></div>${rows > 1 ? `<textarea readonly rows="${rows}">${esc(value)}</textarea>` : `<input type="text" readonly value="${esc(value)}">`}</div>`;
     card.more += `<div class="sunobox">
       <div class="spread"><b>Egen musik från Suno</b>${sp ? `<span class="small muted">skriven ${ago(sp.at)}</span>` : ""}</div>
-      <p class="small muted" style="margin:4px 0 8px">Claude skriver en prompt till Suno utifrån manus, brief och avsändarens tonalitet. Du gör låten i Suno, laddar ner den du gillar och lägger in den med Ladda upp eget ljud ovan.</p>
+      <p class="small muted" style="margin:4px 0 8px">Claude skriver en prompt till Suno utifrån manus, brief och profilens tonalitet. Du gör låten i Suno, laddar ner den du gillar och lägger in den med Ladda upp eget ljud ovan.</p>
       <div class="row"><input type="text" id="musicwish" placeholder="Önskemål, valfritt: till exempel lite jazzigt, sommarkänsla, mer stråkar" style="flex:1;min-width:220px" ${busy ? "disabled" : ""}><button data-musicprompt ${busy ? "disabled" : ""}>✦ ${sp ? "Skriv en ny prompt" : "Skriv en Suno-prompt"}</button></div>
       ${sp ? `${sp.why ? `<p class="small" style="margin:10px 0 0">${esc(sp.why)}</p>` : ""}
         ${copyField("Styles", sp.styles, 4)}
@@ -631,8 +768,9 @@ async function projectPage(id) {
     const capOn = Boolean(p.film?.captions);
     const without = [!bedOn && "utan musik", !capOn && "utan textning i bild"].filter(Boolean);
     card.text = `${esc(p.formats.join(" och "))}, med ${list(["röst", "bilder", bedOn && "musik", capOn && "textning i bild"].filter(Boolean))}.${without.length ? ` Filmen ${fresh.length ? "är" : "blir"} ${without.join(" och ")}. Vill du ha det väljer du det i Titta igenom.` : ""} Ljudnivån jämnas ut, och undertexterna följer med som en egen fil.${fresh.length ? " Har du ändrat något gör du om filmerna." : ""}`;
-    card.facts = [`Tar några minuter${p.formats.length > 1 ? " per format" : ""}`, "Kostar inget"];
+    card.facts = fresh.length ? [] : [`Tar några minuter${p.formats.length > 1 ? " per format" : ""}`, "Kostar inget"];
     card.main = run('data-act="render"', fresh.length ? "Gör filmerna igen" : "Gör de färdiga filmerna", !fresh.length);
+    card.heavy = true;
     card.body = fresh.length
       ? `<div class="stack">${fresh.map((r) => `<div class="file"><video controls preload="metadata" src="${fileUrl(id, "out/" + r.name, r.mtime)}"></video>${fileRow(r)}</div>`).join("")}${subs.map((r) => fileRow(r, "undertexter")).join("")}</div>`
       : "";
@@ -650,12 +788,23 @@ async function projectPage(id) {
       : p.preview ? `Filmen har ändrats sedan snabbversionen gjordes ${when(p.preview.mtime)}. Gör en ny snabbversion, titta på den och tryck på Ser bra ut.`
       : "Det finns ingen snabbversion än. Gör en, titta på den och tryck på Ser bra ut.",
   };
-  const wait = before.length && view !== cur
-    ? `<p class="warn small"><b>${esc(STEP_NAMES[cur])} är inte klart.</b> ${esc(lacking[cur] || "")} ${cur === "review" && watch && p.scenesBuilt ? `<button class="small" data-approve="review" ${busy ? "disabled" : ""}>Ser bra ut</button> ` : ""}<button class="link small" data-view="${cur}">Till ${esc(STEP_NAMES[cur])}</button></p>`
-    : "";
+  lacking.deliver = "De färdiga filmerna är inte gjorda sedan den senaste ändringen.";
+  // the step in view is not the one the film waits for: say what is next, with a way there
+  const allDone = p.steps.current === "done";
+  const nextline = view === cur ? ""
+    : allDone ? `<div class="panel nextline done"><span><b>Filmen är klar.</b> De färdiga filerna ligger under Leverera.</span><button data-view="deliver">Till de färdiga filerna →</button></div>`
+    : `<div class="panel nextline"><span><b>Nästa steg: ${esc(STEP_NAMES[cur])}.</b> ${esc(lacking[cur] || "")}</span><span class="row">${cur === "review" && watch && p.scenesBuilt ? `<button data-approve="review" ${busy ? "disabled" : ""}>Ser bra ut</button>` : ""}<button class="primary" data-view="${cur}">Till ${esc(STEP_NAMES[cur])} →</button></span></div>`;
+  const wait = before.length && view !== cur ? `<p class="warn small">Det här steget väntar på att ${esc(STEP_NAMES[cur])} blir klart.</p>` : "";
+  // Claude's latest answer shows on the step it was asked on (an older answer without a step shows everywhere)
+  const ansStep = p.claudeLast?.step || (p.claudeLast?.title ? stepOf(p.claudeLast.title) : null);
+  const answer = !p.claudeLast?.result ? ""
+    : !ansStep || ansStep === view ? `<details ${p.claudeLast.at > Date.now() - 3600e3 ? "open" : ""} style="margin-top:12px"><summary>Claudes senaste svar <span class="muted small">${ago(p.claudeLast.at)}</span></summary><div class="answer">${md(p.claudeLast.result)}</div></details>`
+    : `<p class="small muted" style="margin:12px 0 0">Claudes senaste svar gällde ${esc(STEP_NAMES[ansStep])}. <button type="button" class="link small" data-view="${ansStep}">Visa det</button></p>`;
 
   const status = busy
-    ? `<div class="working"><div class="row"><span class="spinner"></span><b>${esc(p.running.title)}</b><span class="muted small" id="lastline"></span></div><details style="margin-top:6px"><summary class="small">Visa vad som händer</summary><div id="console" class="console" style="margin-top:6px"></div></details></div>`
+    ? `<div class="working"><div class="row"><span class="spinner"></span><b>${esc(p.running.title)}</b><span class="muted small" id="lastline"></span></div>
+        <div id="prog" ${p.running.progress ? "" : "hidden"}><div class="bar"><i style="width:${pct(p.running.progress) ?? 0}%"></i></div><div class="small" id="progtext">${esc(progressText(p.running.progress))}</div></div>
+        <details style="margin-top:6px"><summary class="small">Visa vad som händer</summary><div id="console" class="console" style="margin-top:6px"></div></details></div>`
     : failed
       ? `<div class="problem"><b>${esc(failed.title)} gick inte.</b> <span id="why">…</span><div class="row" style="margin-top:8px"><button data-fix="${failed.id}">Låt Claude titta på felet</button><button class="link small" data-job="${failed.id}">Visa detaljer</button></div><div id="faillog"></div></div>`
       : "";
@@ -666,6 +815,7 @@ async function projectPage(id) {
         <div><h1>${esc(p.title)}</h1><div class="muted">${swatch(p.palette)} ${esc(p.profileName)} · ${modeName(p.mode)}${p.film?.mood ? ` · ${esc(moodLabel(p.film.mood))}` : ""} · ${esc(p.formats.join(" och "))}${p.scenes.length ? ` · ${p.scenes.length} scener · ${p.seconds} s` : ""}</div></div>
         <div class="row">${watch ? `<button data-play>▶ Spela ${watch.kind === "film" ? "filmen" : "snabbversionen"}</button>` : ""}<button class="link danger small" data-delete-film ${busy ? "disabled" : ""}>Radera filmen</button></div>
       </div>
+      ${nextline}
       ${p.profileNewer ? `<div class="panel banner small row" style="justify-content:space-between"><span>${esc(p.profileName)}s profil har ändrats sedan den lades in i filmen.</span><button data-profile-update ${busy ? "disabled" : ""}>Visa ändringarna</button></div>` : ""}
       <div class="stepbar">${p.steps.list.map((s, i) => `<button data-view="${s.key}" class="${s.done ? "done" : ""} ${s.key === view ? "on" : ""} ${s.key === cur && !s.done ? "next" : ""}"><span class="n">${s.done ? "✓" : i + 1}</span>${esc(s.label)}</button>`).join("")}</div>
       <div class="panel stepcard">
@@ -674,6 +824,7 @@ async function projectPage(id) {
         ${wait}
         <p class="muted">${card.text}</p>
         ${card.facts.length ? `<div class="facts">${card.facts.map((f) => `<span>${f}</span>`).join("")}</div>` : ""}
+        ${card.heavy && !busy ? (p.renderNotes || []).map((n) => `<p class="warn small" style="margin:8px 0 0">${esc(n)}</p>`).join("") : ""}
         ${status}
         <div class="row" style="margin-top:12px">${card.main}</div>
         ${card.body ? `<div style="margin-top:16px">${card.body}</div>` : ""}
@@ -684,7 +835,7 @@ async function projectPage(id) {
         ${CHIPS[view].length ? `<div class="chips">${(docPending ? ["Färre scener", "Ett annat budskap", "Ta med mer ur dokumentet"] : CHIPS[view]).map((c) => `<button class="chip" data-chip="${esc(c)}" ${busy ? "disabled" : ""}>${esc(c)}</button>`).join("")}</div>` : ""}
         <form id="ask"><textarea name="prompt" rows="2" placeholder="Skriv med egna ord, till exempel ”Byt rubriken i scen 2 till Så fördelas pengarna”" ${busy ? "disabled" : ""}></textarea>
           <div class="row" style="margin-top:8px"><button class="primary" ${busy ? "disabled" : ""}>Be Claude</button>${p.claudeSession ? `<button type="button" class="link small" data-reset>Börja ett nytt samtal</button>` : ""}</div></form>
-        ${p.claudeLast?.result ? `<details ${p.claudeLast.at > Date.now() - 3600e3 ? "open" : ""} style="margin-top:12px"><summary>Claudes senaste svar <span class="muted small">${ago(p.claudeLast.at)}</span></summary><div class="answer">${md(p.claudeLast.result)}</div></details>` : ""}
+        ${answer}
       </div>
       <details class="panel tech">
         <summary>Tekniska detaljer</summary>
@@ -692,7 +843,7 @@ async function projectPage(id) {
           <div id="techlog" class="console">${p.jobs.length ? "Välj ett jobb för att se dess logg." : "Inget har körts ännu."}</div>
           ${p.jobs.length ? `<div class="small">${p.jobs.slice(0, 10).map((j) => `<div class="spread"><button class="link" data-job="${j.id}">${esc(j.title)}</button><span class="${j.status === "done" ? "ok" : j.status === "running" ? "warn" : "bad"}">${{ done: "klart", running: "körs", failed: "misslyckades", stopped: "avbrutet" }[j.status]} · ${ago(j.started)}</span></div>`).join("")}</div>` : ""}
           ${busy ? `<div><button class="danger" data-stop="${p.running.id}">Avbryt det som körs</button></div>` : ""}
-          <div class="row">${p.formats.map((f) => `<button data-stills="${f}" ${busy ? "disabled" : ""}>Stillbilder ${f}</button>`).join("")}<button data-studio>${p.studio ? "Öppna Remotion Studio" : "Remotion Studio"}</button><button data-reveal="">Projektmappen i Finder</button><button data-profile-update ${busy ? "disabled" : ""}>Uppdatera filmen med avsändarens profil</button></div>
+          <div class="row">${p.formats.map((f) => `<button data-stills="${f}" ${busy ? "disabled" : ""}>Stillbilder ${f}</button>`).join("")}<button data-studio>${p.studio ? "Öppna Remotion Studio" : "Remotion Studio"}</button><button data-reveal="">Projektmappen i Finder</button><button data-profile-update ${busy ? "disabled" : ""}>Uppdatera filmen med profilen som den är nu</button></div>
           ${p.formats.map((f) => (Object.keys(p.stills[f] || {}).length ? `<details><summary>Stillbilder ${f}</summary><div class="sheets stack" style="margin-top:8px">${Object.entries(p.stills[f]).map(([sid, st]) => `<figure style="margin:0"><figcaption class="small muted">${esc(sid)}</figcaption><img loading="lazy" src="${fileUrl(id, st.path, st.mtime)}" alt=""></figure>`).join("")}</div></details>` : "")).join("")}
           <details><summary>Produktionslogg</summary><div class="log-md">${esc(p.log)}</div></details>
         </div>
@@ -712,6 +863,7 @@ async function projectPage(id) {
     act("claude", {
       prompt: docPending ? `Ändra förslaget i notes/dokument.md efter det här (skriv inget manus ännu, och behåll rubrikerna): ${prompt}` : prompt,
       title: title || `Claude: ${prompt.slice(0, 40)}${prompt.length > 40 ? "…" : ""}`,
+      step: view,
     });
 
   app.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
@@ -726,8 +878,8 @@ async function projectPage(id) {
   app.querySelectorAll("[data-profile-update]").forEach((b) => b.addEventListener("click", async () => {
     try {
       const d = await api(`projects/${enc}/profile-diff`);
-      if (d.missing) return toast(`Avsändaren ${d.profile} finns inte längre`);
-      if (!d.changes.length) return toast("Filmen har redan avsändarens profil som den är nu");
+      if (d.missing) return toast(`Profilen ${d.profile} finns inte längre`);
+      if (!d.changes.length) return toast("Filmen har redan profilen som den är nu");
       const text = `Det här ändras i filmen:\n${d.changes.map((c) => `• ${c}`).join("\n")}\n\nFilmens format, språk, musikval och berättarröst behålls. Det kostar inget, men du gör en ny snabbversion och nya färdiga filmer efteråt.`;
       if (await ask({ title: `Uppdatera med ${d.name}s profil?`, text, ok: "Uppdatera filmen" })) act("apply-profile");
     } catch (e) {
@@ -883,7 +1035,7 @@ async function projectPage(id) {
   });
   app.querySelector("[data-voice-profile]")?.addEventListener("click", async () => {
     if (!(await ask({ title: "Spara som standardröst?", text: `Kommande filmer för ${p.profileName} får samma berättare, utan nya röstprov.`, ok: "Spara" }))) return;
-    api(`projects/${enc}/voice-to-profile`, { body: {} }).then(() => toast("Sparad i avsändarens profil"), (e) => toast(e.message));
+    api(`projects/${enc}/voice-to-profile`, { body: {} }).then(() => toast("Sparad i profilen"), (e) => toast(e.message));
   });
   app.querySelectorAll("[data-chip]").forEach((b) => b.addEventListener("click", () => claude(b.dataset.chip)));
   $("#ask").addEventListener("submit", (e) => {
@@ -933,12 +1085,21 @@ async function projectPage(id) {
   if (busy)
     watchJob(p.running.id, $("#console"), () => reload(), (l) => {
       const el = $("#lastline");
-      if (el && l.line && !l.line.startsWith("▸")) el.textContent = l.line.replace(/^💬 /, "").slice(0, 120);
+      if (el && l.line && !l.line.startsWith("▸") && $("#prog")?.hidden !== false) el.textContent = l.line.replace(/^💬 /, "").slice(0, 120);
+    }, (pr) => {
+      const box = $("#prog");
+      if (!box) return;
+      box.hidden = !pr;
+      if (!pr) return;
+      box.querySelector("i").style.width = `${pct(pr) ?? 0}%`;
+      box.classList.toggle("unknown", pct(pr) == null);
+      $("#progtext").textContent = progressText(pr);
+      if ($("#lastline")) $("#lastline").textContent = "";
     });
 }
 
 /** Follow a job's log in a console element; done(status) when it ends. */
-function watchJob(jobId, el, done, onLine) {
+function watchJob(jobId, el, done, onLine, onProgress) {
   closeStream();
   el.classList.add("console");
   el.innerHTML = "";
@@ -953,7 +1114,11 @@ function watchJob(jobId, el, done, onLine) {
   stream = new EventSource(`/api/jobs/${jobId}/stream`);
   stream.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "hello") ev.lines.forEach(add);
+    if (ev.type === "hello") {
+      ev.lines.forEach(add);
+      onProgress?.(ev.job?.progress || null);
+    }
+    if (ev.type === "progress") onProgress?.(ev.progress);
     if (ev.type === "line") {
       add(ev);
       onLine?.(ev);
@@ -984,21 +1149,57 @@ const ROLES = [
   ["backdrop", "Bakgrunden bakom kortet"], ["backdropLight", "Bakgrund, ljusare del"], ["dim", "Bilden tonas mot (under plattor)"],
 ];
 
+// a thumbnail's address at a width the server makes (240, 480 or 960)
+const exThumb = (e, w = 480) => `${e.thumb}${e.thumb.includes("?") ? "&" : "?"}w=${w}`;
+// the user's own profiles (and the default one) apart from the house styles that come with the app
+const isMine = (p) => p.own || p.id === "critero";
+
+/** A profile as a card: what a film in it looks like (example pictures over the profile's own title band),
+ * and what it suits. `tag` and `attrs` make it a link (the profiles page) or a choice (the new-film guide). */
+function profileCard(p, { tag = "a", attrs = "", extra = "" } = {}) {
+  const ex = p.examples?.list || [];
+  const pal = p.palette || {};
+  const band = esc(pal.band || "#0b3d5c");
+  const shots = ex.length
+    ? `<div class="pshots n${Math.min(ex.length, 3)}">${ex.slice(0, 3).map((e, i) => `<img loading="lazy" src="${esc(exThumb(e, i === 0 ? 480 : 240))}" alt="">`).join("")}</div>`
+    : `<div class="pshots none" style="background:linear-gradient(135deg,${band},${esc(pal.accent || "#1e9bd7")})"><span>Inga bildexempel än</span></div>`;
+  return `<${tag} class="panel card pcard" ${attrs}>
+      ${shots}
+      <div class="pband" style="background:${band};color:${esc(pal.bandText || "#fff")}">${esc(p.name)}</div>
+      <div class="body">
+        <p class="small pabout">${p.placeholder ? `<span class="warn">Profilen är inte ifylld än: färger, typsnitt och logga är platshållare.</span>` : esc(p.about || "Egen profil.")}</p>
+        <div class="spread small muted"><span>${swatch(pal)}${p.font ? ` ${esc(p.font)}` : ""}</span><span>${p.running ? `${esc(p.running.title)} …` : p.films ? `${p.films} ${p.films === 1 ? "film" : "filmer"}` : ""}</span></div>
+        ${extra}
+      </div>
+    </${tag}>`;
+}
+
 async function customersPage() {
   const { root, profiles } = await api("profiles");
+  const shown = profiles.filter((p) => !p.template);
+  const mine = shown.filter(isMine);
+  const house = shown.filter((p) => !isMine(p));
+  const cards = (list) => list.map((p) => profileCard(p, { attrs: `href="#/profil/${encodeURIComponent(p.id)}"` })).join("");
   app.innerHTML = `
     <div class="stack">
-      <div class="spread"><div><h1>Avsändare</h1><p class="muted">En profil per avsändare, till exempel ett företag, en kund eller ett eget tema för en rolig film. Profilen håller färger, typsnitt, logga, bildstil, röst och tonalitet. Egna profiler sparas i ${esc(root)}.</p></div></div>
-      <form class="panel row" id="newk"><input type="text" name="name" placeholder="Ny avsändare, t.ex. Borås Stad eller Kräftskivan" style="flex:1;min-width:220px" required><button class="primary">+ Skapa profil</button></form>
-      <div id="newklog"></div>
-      <div class="grid">${profiles.map((p) => `
-        <a class="panel card" href="#/kund/${encodeURIComponent(p.id)}">
-          <div class="thumb" style="background:linear-gradient(135deg,${esc(p.palette.band || "#0b3d5c")},${esc(p.palette.accent || "#1e9bd7")})">${esc(p.name)}</div>
-          <div class="body"><div class="spread"><span>${swatch(p.palette)}</span>
-            <span class="badge ${p.placeholder ? "run" : p.own ? "done" : ""}">${p.placeholder ? "platshållare" : p.template ? "mall" : p.own ? "egen" : "inbyggd"}</span></div>
-            <div class="small muted" style="margin-top:6px">${esc(p.id)} · ${esc(p.language || "")}${p.running ? ` · ${esc(p.running.title)} …` : ""}</div></div>
-        </a>`).join("")}</div>
+      <div><h1>Profiler</h1><p class="muted" style="max-width:760px">En profil är filmens utseende och ton: färger, typsnitt, logga, bildstil, röst och tonalitet. Välj en profil när du gör en film, så får filmen det utseendet. Bilderna visar hur en film i profilen ser ut.</p></div>
+      <div>
+        <div class="spread"><h2>Mina profiler</h2><button id="newkbtn">+ Ny profil</button></div>
+        <p class="small muted" style="margin:-4px 0 12px">Dina egna, till exempel ett företag, en kund eller ett tema. De sparas i ${esc(root)}.</p>
+        <form class="panel row" id="newk" hidden style="margin-bottom:16px"><input type="text" name="name" placeholder="Vad ska profilen heta? Till exempel Borås Stad eller Kräftskivan" style="flex:1;min-width:220px" required><button class="primary">Skapa profilen</button></form>
+        <div id="newklog"></div>
+        ${mine.length ? `<div class="grid pgrid">${cards(mine)}</div>` : `<p class="muted">Du har inga egna profiler än. Skapa en, eller gör film i en husstil.</p>`}
+      </div>
+      <div>
+        <h2>Husstilar</h2>
+        <p class="small muted" style="margin:-4px 0 12px">Färdiga stilar som följer med Infofilm. Ändrar du en husstil sparas ändringen som en egen kopia bland dina profiler.</p>
+        <div class="grid pgrid">${cards(house)}</div>
+      </div>
     </div>`;
+  $("#newkbtn").addEventListener("click", () => {
+    $("#newk").hidden = false;
+    $("#newk").name.focus();
+  });
   $("#newk").addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector("button");
@@ -1006,7 +1207,7 @@ async function customersPage() {
     try {
       const { id, job } = await api("profiles", { body: { name: e.target.name.value } });
       watchJob(job.id, $("#newklog"), (st) => {
-        if (st === "done") location.hash = `#/kund/${encodeURIComponent(id)}`;
+        if (st === "done") location.hash = `#/profil/${encodeURIComponent(id)}`;
         else {
           toast("Det gick inte, se loggen");
           btn.disabled = false;
@@ -1043,25 +1244,40 @@ async function customerPage(id) {
   const fontFiles = (role) => (F[role]?.files || []).map((f) => f.file);
   const logoUrl = P.logo?.file ? pfileUrl(id, P.logo.file, Date.now()) : null;
   const DS = (P.designSystems || []).map((d) => (typeof d === "string" ? { url: d } : d));
+  const EX = k.examples || { list: [] };
 
   app.innerHTML = `
     <div class="stack">
       <div class="spread">
         <div><h1>${esc(P.name || id)}</h1><div class="muted">${swatch({ band: pal.band, primary: pal.primary, accent: pal.accent, surface: pal.surfaceLight, backdrop: pal.backdrop })} ${esc(id)} · ${k.own ? "egen profil" : "inbyggd – sparas som egen kopia när du ändrar"}</div></div>
-        <div class="row"><a class="btn" href="#/kunder">← Avsändare</a><a class="btn" href="#/new?profile=${encodeURIComponent(id)}">+ Ny film</a>${k.own && id !== "_mall" ? `<button class="link danger small" data-delete-profile>Radera avsändaren</button>` : ""}</div>
+        <div class="row"><a class="btn" href="#/profiler">← Profiler</a>${k.own && id !== "_mall" ? `<button class="link danger small" data-delete-profile>Radera profilen</button>` : ""}</div>
       </div>
-      ${/PLACEHOLDER/i.test(P._doc || "") ? `<div class="panel banner small"><b>Platshållare.</b> Färger, typsnitt och logga är inte avsändarens egna än. Ladda upp avsändarens material nedan och låt Claude bygga profilen, eller fyll i själv.</div>` : ""}
+      ${id === "_mall" ? "" : `<div class="panel showcase">
+        <div class="spread"><h2>Så här ser en film ut i den här profilen</h2><a class="btn primary" href="#/new?profile=${encodeURIComponent(id)}">+ Ny film i den här profilen</a></div>
+        ${k.about ? `<p style="margin:0 0 12px;max-width:760px">${esc(k.about)}</p>` : ""}
+        ${EX.list.length
+          ? `<div class="exrow">${EX.list.slice(0, 3).map((e) => `<figure data-zoom><img loading="lazy" src="${esc(exThumb(e, 960))}" alt="">${EX.stored && k.own && e.file ? `<figcaption><button type="button" class="link danger small" data-rm="${esc(e.file)}">ta bort</button></figcaption>` : ""}</figure>`).join("")}</div>`
+          : `<p class="muted">Profilen har inga bildexempel än. Gör en film i profilen, så visas dess bilder här, eller ladda upp egna bilder.</p>`}
+        <div class="row small" style="margin-top:10px">
+          <span class="muted">${EX.from ? `Bilderna kommer från filmen ${esc(EX.from.title)}.` : EX.list.length ? "Illustrationer i profilens bildstil. Rubriker, siffror och logga läggs på i filmen." : ""}</span>
+          <label class="link" style="margin:0;font-weight:600;cursor:pointer">Ladda upp egna exempelbilder<input type="file" id="exf" accept=".jpg,.jpeg,.png,.webp" multiple hidden></label>
+          ${k.films ? `<button type="button" class="link" data-exfilm>Ta bilder från den senaste filmen</button>` : ""}
+        </div>
+        <div class="small muted" style="margin-top:8px">${swatch({ band: pal.band, primary: pal.primary, accent: pal.accent, surface: pal.surfaceLight, backdrop: pal.backdrop })} Rubriker i ${esc(F.display?.family || "standardtypsnitt")}, text i ${esc(F.ui?.family || "standardtypsnitt")}${P.filmLook ? ", med filmkorn" : ""}${k.voice?.name ? ` · berättare ${esc(k.voice.name)}` : ""}${k.loops?.length ? ` · ${k.loops.length === 1 ? "en musikslinga" : `${k.loops.length} musikslingor`}` : ""}</div>
+      </div>
+      <h2 style="margin-bottom:-4px">Ändra profilen</h2>`}
+      ${/PLACEHOLDER/i.test(P._doc || "") ? `<div class="panel banner small"><b>Platshållare.</b> Färger, typsnitt och logga är inte ifyllda än. Ladda upp material nedan och låt Claude bygga profilen, eller fyll i själv.</div>` : ""}
       <div class="cols">
         <form class="panel" id="kf">
           <div class="section">
             <h2>1 · Underlag</h2>
-            <p class="small muted" style="margin-top:-4px">Det Claude bygger avsändaren av. Avsändaren är ramen som alla filmer delar: utseende och tonalitet. Allt om en enskild film, som ämne, stämning och längd, väljer du när du gör filmen.</p>
+            <p class="small muted" style="margin-top:-4px">Det Claude bygger profilen av. Profilen är ramen som alla filmer i den delar: utseende och tonalitet. Allt om en enskild film, som ämne, stämning och längd, väljer du när du gör filmen.</p>
             <p class="small muted">Grafisk manual (PDF), loggor, typsnitt, exempelbilder, presentationer – det Claude ska bygga profilen av. Sparas bara på den här datorn.</p>
             <div class="drop" id="drop">Släpp filer här eller <label class="link" style="display:inline;margin:0;font-weight:600;cursor:pointer">välj filer<input type="file" id="mat" multiple hidden></label></div>
             ${k.material.length ? `<table style="margin-top:8px">${k.material.map((m) => `<tr><td>${/\.(png|jpe?g|svg|gif|webp)$/i.test(m.name) ? `<img src="${pfileUrl(id, m.path)}" style="height:28px;vertical-align:middle;margin-right:8px;border-radius:4px">` : "📄 "}${esc(m.name)}</td><td class="muted small">${m.size < 1e6 ? `${Math.max(1, Math.round(m.size / 1e3))} kB` : `${(m.size / 1e6).toFixed(1)} MB`}</td><td><button type="button" class="link danger small" data-rm="${esc(m.path)}">ta bort</button></td></tr>`).join("")}</table>` : ""}
-            <label>Länkar <span class="hint">– avsändarens webbplats, grafisk profil online, exempel (en per rad)</span></label>
+            <label>Länkar <span class="hint">– webbplats, grafisk profil online, exempel (en per rad)</span></label>
             <textarea name="links" rows="2" placeholder="https://www.exempel.se">${esc(k.links)}</textarea>
-            <label>Designsystem <span class="hint">– avsändarens designsystem: en länk (Claude Design, webben) eller en mapp på datorn (~/…), en per rad. Claude läser dem när profilen byggs och före varje manus, bildprompt och scen. En claude.ai-länk synkas från Claude Code, som sparar en ögonblicksbild i profilen.</span></label>
+            <label>Designsystem <span class="hint">– profilens designsystem: en länk (Claude Design, webben) eller en mapp på datorn (~/…), en per rad. Claude läser dem när profilen byggs och före varje manus, bildprompt och scen. En claude.ai-länk synkas från Claude Code, som sparar en ögonblicksbild i profilen.</span></label>
             <textarea name="design_systems" rows="2" placeholder="https://claude.ai/… eller ~/Projects/…">${esc(DS.map((d) => d.url).join("\n"))}</textarea>
             ${DS.length ? `<div class="small muted">${DS.map((d) => `${esc(d.name || d.url)}: ${d.syncedAt ? `synkat ${esc(d.syncedAt)}` : "inte synkat än"}`).join("<br>")}</div>` : ""}
           </div>
@@ -1119,7 +1335,9 @@ async function customerPage(id) {
               <div><label>Namn</label><input type="text" name="name" value="${esc(P.name || "")}"></div>
               <div><label>Språk</label>${sel("lang", P.language === "en" ? "en" : "sv", [["sv", "Svenska (sv-SE)"], ["en", "Engelska (en-GB)"]])}</div>
             </div>
-            <label>Så låter avsändaren <span class="hint">– tilltal, ord att använda och undvika, värderingar och vad som aldrig får förekomma. Claude läser den före varje manus och bildbeskrivning.</span></label>
+            <label>Passar till <span class="hint">– en eller två meningar om hur profilen ser ut och vad den passar för. Visas där man väljer profil.</span></label>
+            <input type="text" name="about" maxlength="240" value="${esc(k.about || "")}">
+            <label>Så låter filmerna i profilen <span class="hint">– tilltal, ord att använda och undvika, värderingar och vad som aldrig får förekomma. Claude läser den före varje manus och bildbeskrivning.</span></label>
             <textarea name="notes" rows="12" class="mono">${esc(k.notes)}</textarea>
           </div>
 
@@ -1131,7 +1349,7 @@ async function customerPage(id) {
             <textarea name="v_description" rows="3">${esc(k.design.description || "")}</textarea>
             <label>Provtext</label>
             <textarea name="v_text" rows="2">${esc(k.design.text || "")}</textarea>
-            <div class="two"><div><label>Färdig röst: Voice ID <span class="hint">– avsändarens standardröst</span></label><input type="text" name="v_id" value="${esc(k.voice?.voice_id || "")}"></div>
+            <div class="two"><div><label>Färdig röst: Voice ID <span class="hint">– profilens standardröst</span></label><input type="text" name="v_id" value="${esc(k.voice?.voice_id || "")}"></div>
               <div><label>Röstens namn</label><input type="text" name="v_name" value="${esc(k.voice?.name || "")}"></div></div>
             </details>
             <details ${k.loops?.length ? "open" : ""} style="margin-top:8px"><summary>Musikslingor</summary>
@@ -1190,6 +1408,17 @@ async function customerPage(id) {
   $("#logo").addEventListener("change", (e) => send([...e.target.files], "logo"));
   $("#fontf").addEventListener("change", (e) => send([...e.target.files], "font"));
   $("#musicf").addEventListener("change", (e) => send([...e.target.files], "music"));
+  $("#exf")?.addEventListener("change", (e) => send([...e.target.files], "example"));
+  app.querySelector("[data-exfilm]")?.addEventListener("click", async () => {
+    if (!(await saveIfDirty())) return;
+    try {
+      const r = await api(`${base}/examples-from-film`, { body: {} });
+      toast(`Bilderna kommer nu från ${r.film}`);
+      reload();
+    } catch (e) {
+      toast(e.message);
+    }
+  });
   const drop = $("#drop");
   drop.addEventListener("dragover", (e) => (e.preventDefault(), drop.classList.add("over")));
   drop.addEventListener("dragleave", () => drop.classList.remove("over"));
@@ -1226,7 +1455,7 @@ async function customerPage(id) {
     const sv = v("lang") === "sv";
     const body = {
       profile: {
-        name: v("name"), language: sv ? "sv" : "en", locale: sv ? "sv-SE" : "en-GB",
+        name: v("name"), about: v("about"), language: sv ? "sv" : "en", locale: sv ? "sv-SE" : "en-GB",
         motion: v("motion"), backdrop: v("backdrop"), ground: v("ground"), filmLook: v("filmLook") === "true",
         palette, fonts, card: { radius: Number(v("radius")), border: Number(v("border")) }, endCard: { url: v("end_url") },
         designSystems: v("design_systems"),
@@ -1265,18 +1494,18 @@ async function customerPage(id) {
     }
   };
   app.querySelector("[data-build]")?.addEventListener("click", () => {
-    if (!k.material.length && !form.links.value.trim() && !form.design_systems.value.trim() && !DS.length) return toast("Ladda upp avsändarens material eller skriv en länk först");
+    if (!k.material.length && !form.links.value.trim() && !form.design_systems.value.trim() && !DS.length) return toast("Ladda upp material eller skriv en länk först");
     claude({ preset: "build" });
   });
   app.querySelector("[data-sync]")?.addEventListener("click", () => claude({ preset: "sync" }));
   app.querySelector("[data-delete-profile]")?.addEventListener("click", async () => {
     const films = (await api("projects")).filter((x) => x.profile === id).map((x) => x.title);
-    const text = `Avsändaren flyttas till papperskorgen och kan återställas under Inställningar tills du tömmer den.${films.length ? `\n\n${films.length === 1 ? "Filmen" : `De ${films.length} filmerna`} ${films.join(", ")} fungerar ändå, men kan inte längre ta emot ändringar i profilen.` : ""}`;
-    if (!(await ask({ title: `Radera ${P.name || id}?`, text, ok: "Radera avsändaren" }))) return;
+    const text = `Profilen flyttas till papperskorgen och kan återställas under Inställningar tills du tömmer den.${films.length ? `\n\n${films.length === 1 ? "Filmen" : `De ${films.length} filmerna`} ${films.join(", ")} fungerar ändå, men kan inte längre ta emot ändringar i profilen.` : ""}`;
+    if (!(await ask({ title: `Radera ${P.name || id}?`, text, ok: "Radera profilen" }))) return;
     try {
       const r = await api(`${base}/delete`, { body: {} });
       toast(r.builtin ? `Din kopia ligger i papperskorgen: den inbyggda ${P.name || id} används igen` : `${P.name || id} ligger i papperskorgen`);
-      location.hash = "#/kunder";
+      location.hash = "#/profiler";
     } catch (e) {
       toast(e.message);
     }
@@ -1318,21 +1547,77 @@ function settingsPage() {
         </details>
         <div class="row" style="margin-top:16px"><button class="primary">Spara</button><button type="button" class="danger" data-quit>Avsluta appen</button></div>
       </form>
-      <div class="panel small"><h2>Avsändare</h2>${state.profiles.map((p) => `<div class="spread" style="padding:4px 0"><a href="#/kund/${encodeURIComponent(p.id)}">${swatch(p.palette)} <b>${esc(p.name)}</b></a>${p.placeholder ? '<span class="warn">platshållare</span>' : ""}</div>`).join("")}</div>
+      <div class="panel" id="lagring"><h2>Minne och lagring</h2><p class="small muted">Räknar …</p></div>
       <div class="panel" id="trash"><h2>Papperskorgen</h2><p class="small muted">Laddar …</p></div>
     </div>`;
   $("[data-recheck]").addEventListener("click", async () => {
     state = await api("state?recheck=1");
     settingsPage();
   });
-  // deleted films and senders: put back, or remove for good
+  // the machine, and what Infofilm keeps on the disk
+  const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1).replace(".", ",")} GB` : `${Math.round(b / 1e6)} MB`);
+  const lagring = async (fresh) => {
+    const [sys, st] = await Promise.all([api("system"), api(`storage${fresh ? "?fresh=1" : ""}`)]);
+    const box = $("#lagring");
+    if (!box) return;
+    const m = sys.machine;
+    const films = (n) => `${n} ${n === 1 ? "film" : "filmer"}`;
+    const toShare = st.own > 0 || st.previewOwn;
+    const row = (name, value, text, btn = "") => `<tr><th>${name}</th><td><b>${value}</b>${text ? `<div class="small muted">${text}</div>` : ""}</td><td>${btn}</td></tr>`;
+    box.innerHTML = `<h2>Minne och lagring</h2>
+      <p class="small"><b>Datorn:</b> ${esc(m.chip)} · ${m.ramGb} GB minne · ${m.cores} kärnor${m.fastCores < m.cores ? `, varav ${m.fastCores} snabba` : ""}. En film ritas med ${sys.plan.concurrency} bilder åt gången${sys.plan.lowMemory ? ", i sparläge" : ""}, och bara en film i taget.</p>
+      ${sys.plan.notes.map((n) => `<p class="warn small">${esc(n)}</p>`).join("")}
+      <table class="lagring">
+        ${row("Filmer", gb(st.filmBytes), `${films(st.films.length)}: manus, röst, bilder och färdiga filer.`)}
+        ${row("Verktyg", toShare ? gb(st.ownBytes) : gb(st.storeBytes),
+          toShare ? `${[st.own && films(st.own), st.previewOwn && "appens provfilm"].filter(Boolean).join(" och ")} har en egen kopia av samma verktyg${st.shared ? `, ${films(st.shared)} delar redan` : ""}. Delade verktyg lagras en gång på disken i stället för en gång per film.${st.canShare ? "" : " Det går bara på en Mac."}`
+            : st.shared ? `Lagras en gång och delas av ${films(st.shared)}.` : "Inga filmer än.",
+          toShare && st.canShare && !st.running ? `<button data-share>Dela verktygen</button>` : "")}
+        ${st.workBytes ? row("Arbetsfiler", gb(st.workBytes), `Stillbilder och mellanlagrade filer i ${films(st.workFilms)} som är klara. De görs om gratis om de behövs igen.`, `<button data-clean>Rensa</button>`) : ""}
+        ${row("Miniatyrer", gb(st.thumbBytes), "Små kopior av bilderna, så att listorna drar lite minne. De görs om när de behövs.")}
+        ${st.freeGb != null ? row("Ledigt på disken", `${String(st.freeGb).replace(".", ",")} GB`, "") : ""}
+      </table>
+      <div id="sharejob" ${st.running ? "" : "hidden"}><div class="bar" style="margin-top:12px"><i style="width:0"></i></div><p class="small muted" id="sharetext">Delar verktygen …</p><details class="small"><summary class="muted">Visa vad som händer</summary><div id="sharelog" style="margin-top:6px"></div></details></div>`;
+    const follow = (job) => {
+      const el = $("#sharejob");
+      el.hidden = false;
+      box.querySelector("[data-share]")?.remove();
+      watchJob(job.id, $("#sharelog"), (status) => (toast(status === "done" ? "Verktygen är delade. macOS kan behöva upp till ett dygn innan det lediga utrymmet syns." : "Avbrutet"), lagring(true).catch(() => {})), (ev) => ev.kind === "step" && $("#sharetext") && ($("#sharetext").textContent = `${ev.line.replace(/^▸ /, "")} …`), (pr) => {
+        if (pr?.total && el.querySelector("i")) el.querySelector("i").style.width = `${Math.round((pr.done / pr.total) * 100)}%`;
+        // the film it is on now: the newest step line in the log (the first one came before the page listened)
+        const last = [...document.querySelectorAll("#sharelog .step")].pop();
+        if (last && $("#sharetext")) $("#sharetext").textContent = `${last.textContent.replace(/^▸ /, "")} …`;
+      });
+    };
+    if (st.running) follow(st.running);
+    box.querySelector("[data-share]")?.addEventListener("click", async () => {
+      if (!(await ask({ title: "Dela verktygen mellan filmerna?", text: `${st.own ? films(st.own) : "Provfilmen"} får samma verktyg som i dag, men lagrade en gång. Det frigör ungefär ${gb(Math.max(0, st.ownBytes - (st.storeBytes || 45e7)))}. Varje film kontrolleras efteråt, och en film som inte går igenom behåller sina egna. Tar någon minut. Gör inga filmer under tiden.`, ok: "Dela verktygen" }))) return;
+      try {
+        follow((await api("storage/share", { body: {} })).job);
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+    box.querySelector("[data-clean]")?.addEventListener("click", async () => {
+      if (!(await ask({ title: "Rensa arbetsfilerna?", text: `Stillbilder från granskningen och mellanlagrade filer tas bort i ${films(st.workFilms)} som är klara (${gb(st.workBytes)}). Manus, röst, bilder och färdiga filmer rörs inte.`, ok: "Rensa" }))) return;
+      try {
+        const r = await api("storage/clean", { body: {} });
+        toast(`${gb(r.bytes)} borttaget`);
+        lagring(true).catch(() => {});
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+  };
+  lagring().catch((e) => ($("#lagring") && ($("#lagring").innerHTML = `<h2>Minne och lagring</h2><p class="small bad">${esc(e.message)}</p>`)));
+  // deleted films and profiles: put back, or remove for good
   const trash = async () => {
     const { items, bytes } = await api("trash");
     const box = $("#trash");
     if (!box) return;
     box.innerHTML = `<h2>Papperskorgen</h2>
-      <p class="small muted">Raderade filmer och avsändare ligger här tills du tömmer papperskorgen. Ligger något nytt på samma plats nu går posten inte att återställa förrän det har bytt namn.</p>
-      ${items.length ? `<div class="small">${items.map((x) => `<div class="spread" style="padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(x.name)}</b> <span class="muted">${x.kind === "film" ? "film" : "avsändare"} · raderad ${ago(x.deletedAt)}</span></span><span class="row"><button class="link small" data-restore="${esc(x.entry)}" ${x.exists ? "disabled title=\"Något nytt ligger på samma plats\"" : ""}>Återställ</button><button class="link danger small" data-purge="${esc(x.entry)}">Radera för gott</button></span></div>`).join("")}</div>
+      <p class="small muted">Raderade filmer och profiler ligger här tills du tömmer papperskorgen. Ligger något nytt på samma plats nu går posten inte att återställa förrän det har bytt namn.</p>
+      ${items.length ? `<div class="small">${items.map((x) => `<div class="spread" style="padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(x.name)}</b> <span class="muted">${x.kind === "film" ? "film" : "profil"} · raderad ${ago(x.deletedAt)}</span></span><span class="row"><button class="link small" data-restore="${esc(x.entry)}" ${x.exists ? "disabled title=\"Något nytt ligger på samma plats\"" : ""}>Återställ</button><button class="link danger small" data-purge="${esc(x.entry)}">Radera för gott</button></span></div>`).join("")}</div>
         <div class="row" style="margin-top:10px"><button class="danger" data-empty>Töm papperskorgen (${(bytes / 1e6).toFixed(1).replace(".", ",")} MB)</button></div>` : `<p class="small">Papperskorgen är tom.</p>`}`;
     box.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
       try {

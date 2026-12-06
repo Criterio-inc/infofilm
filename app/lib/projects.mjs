@@ -87,9 +87,14 @@ export function listProfiles() {
         name: p.name || name,
         template: name.startsWith("_"),
         dir: path.join(root, name),
+        // the user's own profile (in the profiles folder), or one that comes with the app
+        own: root === loadConfig().profilesPath,
+        // what the profile looks like and suits, in a sentence (shown where a profile is chosen)
+        about: p.about || out.get(name)?.about || "",
+        font: p.fonts?.display?.family || "",
         language: p.language,
         formats: p.formats || null,
-        palette: { band: p.palette?.band, primary: p.palette?.primary, accent: p.palette?.accent, surface: p.palette?.surfaceLight, backdrop: p.palette?.backdrop },
+        palette: { band: p.palette?.band, bandText: p.palette?.bandText, primary: p.palette?.primary, accent: p.palette?.accent, surface: p.palette?.surfaceLight, backdrop: p.palette?.backdrop },
         placeholder: /PLACEHOLDER/i.test(p._doc || ""),
         designSystems: (p.designSystems || []).length,
         endLine: p.endCard?.line || "",
@@ -101,6 +106,23 @@ export function listProfiles() {
     }
   }
   return [...out.values()].sort((a, b) => (a.id === "critero" ? -1 : b.id === "critero" ? 1 : a.template - b.template || a.name.localeCompare(b.name, "sv")));
+}
+
+/** Every film's illustrations, newest film first: a light scan for the profile gallery (no timelines read). */
+export function filmPictures() {
+  const root = loadConfig().filmsPath;
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .filter((n) => SAFE_ID.test(n))
+    .map((n) => {
+      const film = readJson(path.join(root, n, "film.json"));
+      if (!film) return null;
+      const d = path.join(root, n, "video/public/img");
+      const images = existsSync(d) ? readdirSync(d).filter((f) => /^film-.*\.jpg$/.test(f)).sort() : [];
+      return { id: n, title: film.title || n, profile: film.profile || "", mtime: statSync(path.join(root, n, "film.json")).mtimeMs, images };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.mtime - a.mtime);
 }
 
 export function profileDir(id) {
@@ -195,6 +217,30 @@ export function profileDiff(id) {
 
 const mtime = (f) => (existsSync(f) ? statSync(f).mtimeMs : 0);
 
+/** What the film waits for, in a few words: the film list shows it on each film. */
+function waitingFor(s, dir) {
+  const cur = s.steps.current;
+  if (cur === "done") return "Klar";
+  if (cur === "script") return s.demo || !s.scenes ? "Manuset ska skrivas" : "Läs och godkänn manuset";
+  if (cur === "voice") {
+    const v = readJson(path.join(dir, "voice/voice.json"), {});
+    return v?.voice_id && !/PUT-YOUR/.test(v.voice_id) ? "Läs in rösten" : "Välj berättarröst";
+  }
+  if (cur === "images") {
+    const n = s.illustrated - s.images;
+    return n >= s.illustrated ? "Skapa bilderna" : `${n} ${n === 1 ? "bild" : "bilder"} saknas`;
+  }
+  if (cur === "review") return !s.scenesBuilt ? "Låt Claude bygga scenerna" : !s.watch ? "Gör en snabbversion" : "Titta på filmen och godkänn";
+  return "Gör de färdiga filmerna";
+}
+
+// the profiles' names as they are now, kept for a moment (the film list asks once per film)
+let names = { at: 0, map: {} };
+const liveName = (id) => {
+  if (Date.now() - names.at > 2000) names = { at: Date.now(), map: Object.fromEntries(listProfiles().map((p) => [p.id, p.name])) };
+  return names.map[id] || "";
+};
+
 export function summary(id) {
   const dir = path.join(loadConfig().filmsPath, id);
   const film = readJson(path.join(dir, "film.json"), {});
@@ -213,7 +259,7 @@ export function summary(id) {
     mode: film.mode || "film",
     formats: film.formats || ["16:9"],
     profile: film.profile || "",
-    profileName: brand.name || film.profile || "",
+    profileName: liveName(film.profile) || brand.name || film.profile || "",
     palette: brand.palette || {},
     brief: existsSync(path.join(dir, "notes/brief.md")),
     demo: /^status:\s*demo/m.test(script),
@@ -256,6 +302,7 @@ export function summary(id) {
       .sort((x, y) => y.mtime - x.mtime)[0] || null;
   s.steps = steps(s);
   s.stage = s.steps.current === "done" ? { key: "done", label: "Klar" } : { key: s.steps.current, label: STEP_NAMES[s.steps.current] };
+  s.waiting = waitingFor(s, dir);
   return s;
 }
 
@@ -372,7 +419,7 @@ export function writeBrief(dir, b) {
     "",
     b.notes || "",
     "",
-    ...(b.designSystems?.length ? ["## Designsystem för den här filmen", "", "Utöver avsändarens (brand/profile.json). Läs dem före manus, bildprompter och scener.", "", ...b.designSystems.map((d) => `- ${d.url}`), ""] : []),
+    ...(b.designSystems?.length ? ["## Designsystem för den här filmen", "", "Utöver profilens (brand/profile.json). Läs dem före manus, bildprompter och scener.", "", ...b.designSystems.map((d) => `- ${d.url}`), ""] : []),
   ];
   writeFileSync(path.join(dir, "notes/brief.md"), lines.join("\n"));
 }

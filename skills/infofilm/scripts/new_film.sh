@@ -7,8 +7,8 @@
 # --profile  a folder in $INFOFILM_PROFILES or <skill>/profiles, or a path (default: critero)
 # --mode     klipp: 30–90 s, one message, ends on the client's end card · film: 2–15 min in parts
 # --format   one or more of 16:9, 1:1, 9:16 (the first is the main one); default: the profile's, else 16:9
-# Language and locale default to the profile's. Copies the template, puts the profile in, installs
-# the video toolchain, synthesises the sound effects, builds a first (estimated) timeline and
+# Language and locale default to the profile's. Copies the template, puts the profile in, gives it
+# the video toolchain (shared between films, see share_tools.sh), synthesises the sound effects, builds a first (estimated) timeline and
 # typechecks — so the film renders from minute one.
 set -euo pipefail
 SKILL="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,7 +47,9 @@ python3 "$SKILL/scripts/apply_profile.py" "$PDIR" . --mode "$MODE" --formats "$F
 [[ -f brand/fonts/google.json ]] || python3 tools/fetch_fonts.py
 python3 tools/make_sfx.py
 python3 tools/build_timeline.py
-(cd video && (command -v pnpm >/dev/null && pnpm install --silent || npm install --silent) && npx tsc --noEmit -p .)
+# the video toolchain: a clone of the shared copy (seconds, and no 700 MB per film), else an install of its own
+bash "$SKILL/scripts/share_tools.sh" . || (cd video && (command -v pnpm >/dev/null && pnpm install --silent || npm install --silent))
+(cd video && npx tsc --noEmit -p .)
 echo
 echo "ready: $DIR  ($MODE, profile $(basename "$PDIR"))"
 echo "  the demo (leap years) is in place: replace script/, notes/, data.ts and the golden scenes with your own"
