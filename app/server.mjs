@@ -16,6 +16,7 @@ import { pruneThumbs, thumb } from "./lib/thumbs.mjs";
 import { createProfile, examplesFromFilm, gallery, jobKey, ownRoot, previewProfile, profileClaude, profileFile, profilePrompt, readProfile, deleteProfile, syncPrompt, removeFile, saveProfile, upload, voiceToProfile } from "./lib/profiles.mjs";
 import { startJob } from "./lib/jobs.mjs";
 import { cleanWork, shareTools, storage } from "./lib/storage.mjs";
+import { saveScene, saveShot } from "./lib/edit.mjs";
 import { machine, renderPlan } from "./lib/system.mjs";
 
 const PORT = Number(process.env.INFOFILM_PORT || loadConfig().port || 4747);
@@ -263,6 +264,12 @@ async function api(req, res, url) {
     if (m === "POST" && parts[2] === "upload-audio") {
       return json(res, 202, { job: jobSummary(uploadAudio(id, await body(req, 8e7))) });
     }
+    // the user's own edits: a scene of the script (the timeline is rebuilt), a picture's description
+    if (m === "POST" && parts[2] === "scene") {
+      const r = saveScene(id, await body(req));
+      return json(res, 200, { changed: r.changed, job: r.job && jobSummary(r.job) });
+    }
+    if (m === "POST" && parts[2] === "shot") return json(res, 200, saveShot(id, await body(req)));
     if (m === "POST" && parts[2] === "approve") {
       approve(id, (await body(req)).step);
       return json(res, 200, { ok: true });

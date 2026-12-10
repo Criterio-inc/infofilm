@@ -95,7 +95,7 @@ A newsreel **film** needs these cues:
 Prompt for American 1950s idioms; genre words like "schlager" drag the music somewhere else. The user likes takes in Suno, unless they have handed you the choice. Download WAV through Suno's own menu, fetch the aligned lyrics for the cut points, and write `music/cuts.json` and `video/src/lyrics.ts`. Details: [references/music.md](references/music.md).
 
 ### 6 · Illustrations
-- One 21:9 2K image per scene, `film-Sxx` in `art/shots.json`, drawn from the mascot reference. Cost: `python3 art/gen.py --dry-run`, then ask.
+- One 21:9 2K image per scene, `film-Sxx` in `art/shots.json`, drawn from the mascot reference. Write each `prompt` in the film's language (Swedish for a Swedish film), in full sentences the user can read and rewrite: the Infofilm app shows the prompts and lets the user edit them, and a prompt edited by hand (`notes/log.md` says which) is kept as it is. The style comes from `art/style.json` and is not repeated in the prompt. Cost: `python3 art/gen.py --dry-run`, then ask.
 - **Look at every image** for text, doubled props, extra limbs and the wrong outfit, and regenerate the bad ones.
 - Run `python3 tools/sync_art.py` and then `python3 tools/build_timeline.py`. Details: [references/images.md](references/images.md).
 
