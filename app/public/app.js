@@ -424,6 +424,8 @@ function newPage(preselect) {
 
 // ── one film: five guided steps, one thing at a time ──
 const viewStep = {}; // the step the user looks at, per film (else the next one to do)
+const editing = {}; // the scene the user is editing by hand, per film: { scene, title, text }
+const shotDraft = {}; // picture descriptions typed but not saved yet, per film: { "film-S01": text }
 const STEP_INTRO = {
   script: "Claude tar fram fakta ur källor och skriver manuset utifrån briefen. Du läser och godkänner.",
   voice: "Berättaren läser manuset scen för scen. Du lyssnar innan du går vidare.",
@@ -434,7 +436,7 @@ const STEP_INTRO = {
 const CHIPS = {
   script: ["Gör manuset kortare", "Enklare språk", "Starkare inledning"],
   voice: ["Skriv siffror och förkortningar så att de läses rätt"],
-  images: ["Varmare ljus i bilderna", "Mer lugn yta för diagrammen"],
+  images: ["Varmare ljus i bilderna", "Mer lugn yta för diagrammen", "Översätt bildbeskrivningarna till svenska"],
   review: ["Större text", "Lugnare rörelser", "Granska alla scener och rätta det som ser fel ut"],
   deliver: [],
 };
@@ -602,7 +604,7 @@ async function projectPage(id) {
       card.main = run('data-preset="script"', "Skriv manuset");
     } else if (!done.script) {
       card.title = "Läs manuset";
-      card.text = `${p.scenes.length} scener, ungefär ${p.seconds} sekunder. Läs texten som berättaren ska säga. Vill du ändra något, skriv det i rutan nedanför.`;
+      card.text = `${p.scenes.length} scener, ungefär ${p.seconds} sekunder. Läs texten som berättaren ska säga. Ändra själv med Ändra vid scenen, eller be Claude i rutan nedanför.`;
       card.main = run('data-approve="script"', "Manuset är klart");
     } else {
       card.title = "Manuset är godkänt";
@@ -611,7 +613,17 @@ async function projectPage(id) {
     }
     if (p.scenes.length && !p.demo)
       card.body = `${hasDoc && doc.outside ? `<div class="outside"><b>Fakta som inte står i dokumentet</b><p class="small muted" style="margin:4px 0 0">Claude har lagt till det här från andra källor. ${done.script ? "Du godkände det med manuset." : "Godkänner du manuset godkänner du också det. Vill du ta bort något, skriv det i rutan nedanför."}</p><div class="answer">${md(doc.outside)}</div></div>` : ""}
-        <div class="scenes">${p.scenes.map((s) => `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.name)}</b><span class="muted small">${s.seconds} s</span></div><p>${esc(s.text)}</p>${docRefs(id, doc.refs?.[s.id])}</div>`).join("")}</div>`;
+        <div class="scenes">${p.scenes.map((s) => {
+          const ed = !busy && editing[id]?.scene === s.id ? editing[id] : null;
+          if (ed)
+            return `<form class="scene sceneform" data-scene-form="${esc(s.id)}">
+              <label>Rubrik på kortet</label><input type="text" name="title" value="${esc(ed.title)}" maxlength="80">
+              <label>Det berättaren säger <span class="hint">– en tom rad mellan styckena</span></label><textarea name="text" rows="${Math.min(14, Math.max(4, Math.ceil(ed.text.length / 90) + 1))}">${esc(ed.text)}</textarea>
+              ${s.narrated || done.script ? `<p class="small muted" style="margin:6px 0 0">${[done.script && "Du har godkänt manuset och behöver godkänna det igen efter en ändring.", s.narrated && "Scenen är inläst: en ändrad text läses in på nytt i steget Röst, och det kostar krediter."].filter(Boolean).join(" ")}</p>` : ""}
+              <div class="row" style="margin-top:10px"><button class="primary">Spara</button><button type="button" data-scene-cancel>Avbryt</button></div>
+            </form>`;
+          return `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.name)}</b><span class="row" style="gap:12px"><span class="muted small">${s.seconds} s</span><button class="link small" data-scene-edit="${esc(s.id)}" ${busy ? "disabled" : ""}>Ändra</button></span></div>${String(s.text || "").split(/\n+/).filter(Boolean).map((t) => `<p>${esc(t)}</p>`).join("") || `<p class="muted small">Ingen text: kortet visas utan röst.</p>`}${docRefs(id, doc.refs?.[s.id])}</div>`;
+        }).join("")}</div>`;
     card.more = p.brief ? `<details><summary>Briefen</summary><div class="log-md">${esc(p.brief)}</div></details>` : "";
     card.more += `<details style="margin-top:8px"><summary>${hasDoc ? `Dokumentet (${doc.files.length === 1 ? "ett" : doc.files.length})` : "Utgå från ett dokument"}</summary>
       <p class="small muted">PowerPoint, PDF, Word eller text. Claude läser varje sida och talaranteckningarna. Innehållet skickas till Claude, och filerna ligger kvar i filmens mapp.</p>
@@ -669,22 +681,31 @@ async function projectPage(id) {
       </form></details>`;
   }
 
+  // a picture's description, open for the user's own words (saved when the field is left)
+  const shotBox = (s) => {
+    const sh = shotOf(s);
+    if (!sh || sh.source) return "";
+    const sid = `film-${s.id}`;
+    const val = shotDraft[id]?.[sid] ?? sh.prompt ?? "";
+    return `<textarea data-shot="${esc(sid)}" rows="${Math.min(10, Math.max(3, Math.ceil(val.length / 95) + 1))}" ${busy ? "disabled" : ""}>${esc(val)}</textarea>`;
+  };
   if (view === "images") {
     if (!shotsReady) {
       card.title = "Låt Claude beskriva bilderna";
       card.text = "Claude skriver en bildbeskrivning per scen i profilens bildstil. Du läser dem innan något kostar pengar.";
       card.facts = ["Tar någon minut", "Ingår i ditt Claude-abonnemang"];
       card.main = run('data-preset="shots"', "Beskriv bilderna");
+      card.body = `<label style="margin-top:0">Eget underlag <span class="hint">– valfritt: det du vill att bilderna ska visa eller undvika</span></label><textarea id="shotwish" rows="3" placeholder="Till exempel: scen 2 ska visa en reception i ett kommunhus. Inga datorskärmar med text. Samma kvinna i alla bilder." ${busy ? "disabled" : ""}></textarea>`;
     } else if (missingImgs) {
       card.title = `Skapa ${missingImgs === 1 ? "bilden" : `${missingImgs} bilder`}`;
-      card.text = "Läs beskrivningarna. Vill du ändra något, skriv det i rutan nedanför innan du skapar bilderna.";
+      card.text = "Läs beskrivningarna innan du skapar bilderna. Skriv om dem med egna ord direkt i rutorna, eller be Claude i rutan längst ned. Profilens bildstil läggs till av sig själv.";
       card.facts = [`Kostar ungefär ${(missingImgs * 0.14).toFixed(2).replace(".", ",")} dollar<span data-credit="openrouter"></span>`, "Tar en till två minuter"];
-      card.body = `<div class="scenes">${illus.filter((s) => !s.img).map((s) => `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.id)}</b></div><p class="small">${esc(shotOf(s).prompt)}</p></div>`).join("")}</div>`;
+      card.body = `<div class="scenes">${illus.filter((s) => !s.img).map((s) => `<div class="scene"><div class="scene-h"><b>${esc(s.title || s.id)}</b><span class="muted small" data-shot-state="film-${esc(s.id)}"></span></div>${shotBox(s)}</div>`).join("")}</div>`;
       card.main = pay("images", card.title, `${missingImgs} illustrationer (Gemini via OpenRouter, ca 0,14 dollar styck)`, missingIds);
     } else {
       card.title = cur !== "images" ? "Bilderna är klara" : "Titta på bilderna";
       card.text = "En bild per scen. Gör om en bild som inte blev bra. Siffror och text ritas ovanpå i filmen, aldrig i bilden.";
-      card.body = `<div class="thumbs big">${illus.map((s) => `<figure><img loading="lazy" src="${fileUrl(id, s.img)}" alt=""><figcaption class="spread"><span>${esc(s.title || s.id)}</span>${shotOf(s)?.source ? `<span class="small muted">ur dokumentet</span>` : `<button class="link small" data-redo="film-${esc(s.id)}" ${busy ? "disabled" : ""}>Gör om</button>`}</figcaption></figure>`).join("")}</div>`;
+      card.body = `<div class="thumbs big">${illus.map((s) => `<figure><img loading="lazy" src="${fileUrl(id, s.img)}" alt=""><figcaption class="spread"><span>${esc(s.title || s.id)}</span>${shotOf(s)?.source ? `<span class="small muted">ur dokumentet</span>` : `<button class="link small" data-redo="film-${esc(s.id)}" ${busy ? "disabled" : ""}>Gör om</button>`}</figcaption>${shotBox(s) ? `<details class="shotedit" ${shotDraft[id]?.[`film-${s.id}`] !== undefined ? "open" : ""}><summary class="small muted">Beskrivningen <span data-shot-state="film-${esc(s.id)}"></span></summary>${shotBox(s)}<p class="small muted" style="margin:4px 0 0">Ändra texten och tryck på Gör om, så ritas bilden efter din beskrivning.</p></details>` : ""}</figure>`).join("")}</div>`;
       card.main = goNext;
     }
   }
@@ -993,9 +1014,56 @@ async function projectPage(id) {
     await reload();
     $("#previewvid")?.play();
   });
+  // the user's own edits of the script: one scene at a time
+  app.querySelectorAll("[data-scene-edit]").forEach((b) => b.addEventListener("click", () => {
+    const s = p.scenes.find((x) => x.id === b.dataset.sceneEdit);
+    editing[id] = { scene: s.id, title: s.title || "", text: String(s.text || "").split(/\n+/).filter(Boolean).join("\n\n") };
+    reload().then(() => app.querySelector(".sceneform textarea")?.focus());
+  }));
+  app.querySelectorAll(".sceneform").forEach((f) => {
+    // what is typed survives a redraw of the page
+    f.addEventListener("input", () => editing[id] && Object.assign(editing[id], { title: f.elements.title.value, text: f.elements.text.value }));
+    f.querySelector("[data-scene-cancel]").addEventListener("click", () => {
+      delete editing[id];
+      reload();
+    });
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api(`projects/${enc}/scene`, { body: { scene: f.dataset.sceneForm, title: f.elements.title.value, text: f.elements.text.value } });
+        delete editing[id];
+        toast(r.changed ? "Scenen är sparad" : "Inget var ändrat");
+        reload();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  });
+  // a picture's description: kept while typing, saved when the field is left
+  app.querySelectorAll("[data-shot]").forEach((t) => {
+    const sid = t.dataset.shot;
+    const state = (txt) => app.querySelectorAll(`[data-shot-state="${sid}"]`).forEach((x) => (x.textContent = txt));
+    t.addEventListener("input", () => {
+      (shotDraft[id] ||= {})[sid] = t.value;
+      state("inte sparad");
+    });
+    t.addEventListener("change", async () => {
+      try {
+        await api(`projects/${enc}/shot`, { body: { shot: sid, prompt: t.value } });
+        delete shotDraft[id]?.[sid];
+        const sh = p.shotList.find((x) => x.id === sid);
+        if (sh) sh.prompt = t.value.replace(/\s+/g, " ").trim();
+        state("sparad");
+      } catch (err) {
+        state("inte sparad");
+        toast(err.message);
+      }
+    });
+  });
   app.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", async () => {
     try {
-      await api(`projects/${enc}/preset`, { body: { preset: b.dataset.preset } });
+      const extra = b.dataset.preset === "shots" ? $("#shotwish")?.value.trim() : "";
+      await api(`projects/${enc}/preset`, { body: { preset: b.dataset.preset, ...(extra ? { extra } : {}) } });
       reload();
     } catch (e) {
       toast(e.message);
@@ -1315,7 +1383,7 @@ async function customerPage(id) {
               <div><label>Webbadress <span class="hint">– visas på slutkortet</span></label><input type="text" name="end_url" value="${esc(P.endCard?.url || "")}"></div>
             </div>
             <h3>Bildstil</h3>
-            <label>Så ska illustrationerna se ut <span class="hint">– på engelska, läggs till i varje bildprompt</span></label>
+            <label>Så ska illustrationerna se ut <span class="hint">– läggs till i varje bildbeskrivning. Engelska eller svenska går bra.</span></label>
             <textarea name="ink" rows="4">${esc(k.style.ink || "")}</textarea>
             <label>Aldrig i bilderna</label>
             <textarea name="never" rows="2">${esc(k.style.never || "")}</textarea>

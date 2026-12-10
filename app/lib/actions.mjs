@@ -354,7 +354,7 @@ export const PRESETS = {
     step: "images",
     label: "Bildprompter",
     prompt:
-      "Skriv art/shots.json för filmens scener: en film-Sxx per scen (inte end-card), från scenens > visual:-rad, i profilens bildstil (art/style.json), färgad av filmens stämning (mood i film.json), och de länkade designsystemens bildspråk. Ta bort demons bilder ur shots.json. Behöver profilen en återkommande figur som saknas, föreslå det i stället för att lägga till den. Kör inte gen.py, det gör jag i appen.",
+      "Skriv art/shots.json för filmens scener: en film-Sxx per scen (inte end-card), från scenens > visual:-rad, i profilens bildstil (art/style.json), färgad av filmens stämning (mood i film.json), och de länkade designsystemens bildspråk. Skriv varje beskrivning (fältet prompt) på svenska, i hela meningar som går att läsa och ändra för den som gör filmen: vad som syns, var det är, vilka som är med och vad de gör. Är filmens språk ett annat än svenska (language i film.json) skriver du på det språket. Upprepa inte bildstilen i beskrivningen, den läggs till ur art/style.json. Finns det redan en beskrivning som användaren har ändrat för hand (notes/log.md säger vilka), behåll den. Ta bort demons bilder ur shots.json. Behöver profilen en återkommande figur som saknas, föreslå det i stället för att lägga till den. Kör inte gen.py, det gör jag i appen.",
   },
   scenes: {
     step: "review",

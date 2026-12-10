@@ -247,3 +247,10 @@ table.lagring td { vertical-align: top; padding: 10px 0; border-top: 1px solid v
 table.lagring tr:first-child td, table.lagring tr:first-child th { border-top: 0; }
 table.lagring th { border-top: 1px solid var(--line); }
 table.lagring td:last-child { width: 150px; text-align: right; }
+
+/* the user's own edits: a scene of the script, a picture's description */
+.sceneform label { margin-top: 8px; }
+.sceneform label:first-child { margin-top: 0; }
+.scene textarea { margin-top: 8px; min-height: 0; font: inherit; line-height: 1.5; }
+.shotedit { margin-top: 6px; text-align: left; }
+.shotedit textarea { margin-top: 6px; min-height: 0; font-size: 13px; }
